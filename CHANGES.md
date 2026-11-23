@@ -1,0 +1,23 @@
+# Changes in iBabel 6.0 (2026)
+
+- Minimum macOS 13; project settings updated for Xcode 26; `@main`; git repository added.
+- All external commands now run through one async `ProcessRunner` with argument arrays.
+  Quoting bugs with SMILES, SMARTS and paths are gone, the UI no longer freezes during
+  long jobs, stderr and exit status are shown, and jobs can be cancelled.
+- UI rebuilt in SwiftUI inside the existing window and tab bar; 17 duplicated tool view
+  controllers removed.
+- **Convert:** format list updated to Open Babel 3 (adds `wln`, `mae`/`maegz`, `xtc`; fixes
+  typos); per-format options read from `obabel -H`; new Titles & properties and Structure
+  processing option groups; `--gen3d` speed; extra hydrogen modes; fixed options sticking
+  after being unticked and output extensions in dotted folders; fast native Count and List fields.
+- **Search:** fingerprint choice, per-fingerprint fastsearch indexes, names-only results,
+  results table with depictions, Ketcher editor with a Swift bridge; fixed the similarity
+  threshold never reaching obabel.
+- **Tools:** rebuilt on current obabel operations with correct flags; force fields listed
+  from obabel; result tables (energies, properties, spectrophore ranking); 3D preview;
+  native count/head/fields/split (3–60× faster than wc/grep on an 8 GB SD file).
+- **Viewer:** record count updates after filter, remove and delete; native record index
+  for SD/SMILES; 2D/3D; property and SMARTS filters; export; PubChem name lists; Ketcher.
+- **Seeker:** UniChem v1 API, CIR, new ChEMBL source, RCSB Search API v2 and Data API, in-app 3D.
+- JSME replaced by Ketcher 3.21.0; 3Dmol.js updated to 3.0.0.
+- Unit, integration and live-service tests (33).

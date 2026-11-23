@@ -1,0 +1,72 @@
+# iBabel 6
+
+A macOS GUI for [Open Babel](https://openbabel.org) — file conversion, searching, tools,
+a molecule viewer and online look-ups (PubChem, CIR, ChEMBL, UniChem, RCSB PDB).
+
+## Requirements
+
+- macOS 13 Ventura or later; Xcode 16+ to build (tested with Xcode 26.3).
+- Open Babel 3.x command-line tools. `conda install -c conda-forge openbabel` or
+  `brew install open-babel`. iBabel finds `obabel` in conda, Homebrew and `/usr/local`
+  automatically; otherwise set the path in **iBabel ▸ Settings**.
+
+## Tabs
+
+| Tab | What it does |
+|---|---|
+| **Convert** | Any obabel conversion. Formats come from the Open Babel 3 format list (alphabetical, with descriptions); per-format read/write options are read live from `obabel -H<format>`. Options are grouped as General, Titles & properties, and Structure processing. The exact command line is shown and can be edited and re-run. |
+| **Search** | Substructure, exact and similarity searches, with a choice of fingerprint (FP2, FP3, FP4, MACCS, ECFP0–10). Fastsearch indexes are built per fingerprint (`<file>.<FP>.fs`) and reused. *Names only* returns just the molecule names. Queries can be drawn in **Ketcher**. |
+| **Tools** | obabel operations replacing the old standalone programs: `--gen3d`, `--conformer`, `--confab`, `--minimize`, `--energy`, `--align`. Also obprop, obrms, obrotate, obspectrophore (with similarity ranking), obsym, obtautomer, obthermo and obprobe, plus fast native file utilities (count, head, SD fields, split). |
+| **Viewer** | Browse records with a live count (“Showing N of M records”) that updates after filter and remove. 2D/3D display, SMARTS and property filters, export, and editing in Ketcher. |
+| **Seeker** | PubChem, CIR, ChEMBL, UniChem (v1 API) and RCSB PDB (Search API v2 + Data API), with an in-app 3D viewer. |
+
+## Project layout
+
+```
+iBabel/
+  Core/      ProcessRunner (async Process, argument arrays — no shell), OpenBabel (tool
+             discovery and queries), FormatCatalog, FileScanner, UI helpers
+  Shared/    SwiftUI building blocks, Ketcher host (WKWebView + ibabel:// scheme handler),
+             3D/2D molecule views, WebService/PubChem clients
+  Convert/ Search/ Tools/ Viewer/ Seeker/   one SwiftUI view + view model per tab
+  Web/       bundled Ketcher 3.21.0 standalone (Apache-2.0) and 3Dmol.js 3.0.0 (BSD-3)
+  Debug/     DEBUG-only snapshot hook (IBABEL_SNAPSHOT_DIR) used for layout checks
+iBabelTests/ unit, obabel integration and live web-service tests
+docs/        benchmark-counts.md
+```
+
+The storyboard now holds only the menu, the main window and the tab bar; each tab's
+content is SwiftUI (`*TabController` classes host the views).
+
+Run the tests with:
+
+```bash
+xcodebuild -project iBabel.xcodeproj -scheme iBabel CODE_SIGN_IDENTITY=- test -only-testing:iBabelTests
+```
+
+Set `IBABEL_SKIP_NETWORK=1` to skip the live web-service tests.
+
+## Open Babel options not (yet) in the Convert tab
+
+From the obabel 3.x option list, these groups were left out for now:
+
+- **Selection & ordering:** `--sort <desc>`, `--largest` / `--smallest N <desc>`,
+  `--unique` with an InChI layer (`/nostereo`, `/formula`…), `-C` (combine by name).
+- **Depiction & input:** `--highlight` on the Convert tab (the Viewer and Search use it),
+  `--genalias`, several `-a`/`-x` format options at once (one per direction at the moment;
+  the command field can be edited for more), `-:` SMILES input, `--errorlevel`.
+
+Everything else in the obabel option list is available on the Convert tab, or on the
+Tools tab for the force-field and conformer operations.
+
+## Known Open Babel issues seen during testing (conda-forge 3.1.0)
+
+- `obsym` crashes (segfault) on every molecule tried. iBabel reports the crash.
+- `--partialcharge gasteiger` writing SDF silently drops some charged salts
+  (e.g. sodium salicylate): watch the “molecules converted” count.
+- `obabel` stops reading a SMILES file at the first blank line. The Viewer works around
+  this itself, but conversions of such files stop early.
+- `obrotate` exits with an error when any molecule lacks the SMARTS match, though it still
+  writes the others. iBabel keeps the output and logs a warning.
+
+conda-forge also has Open Babel 3.2.1, which may fix some of these.

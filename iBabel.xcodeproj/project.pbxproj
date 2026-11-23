@@ -40,7 +40,6 @@
 		8BD1215423FB195D0097EB6A /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 8BD1215223FB195D0097EB6A /* Main.storyboard */; };
 		8BD1216023FB195D0097EB6A /* iBabelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BD1215F23FB195D0097EB6A /* iBabelTests.swift */; };
 		8BD1216B23FB195D0097EB6A /* iBabelUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BD1216A23FB195D0097EB6A /* iBabelUITests.swift */; };
-		8BD9728223FEBF4E00F32777 /* forwebview in Resources */ = {isa = PBXBuildFile; fileRef = 8BD9728123FEBF4E00F32777 /* forwebview */; };
 		8BE575E523FD2AD800937DD4 /* PrefsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BE575E423FD2AD800937DD4 /* PrefsViewController.swift */; };
 /* End PBXBuildFile section */
 
@@ -103,7 +102,6 @@
 		8BD1216623FB195D0097EB6A /* iBabelUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = iBabelUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8BD1216A23FB195D0097EB6A /* iBabelUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iBabelUITests.swift; sourceTree = "<group>"; };
 		8BD1216C23FB195D0097EB6A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		8BD9728123FEBF4E00F32777 /* forwebview */ = {isa = PBXFileReference; lastKnownFileType = folder; path = forwebview; sourceTree = "<group>"; };
 		8BE575E423FD2AD800937DD4 /* PrefsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrefsViewController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -260,7 +258,6 @@
 				8BE575E423FD2AD800937DD4 /* PrefsViewController.swift */,
 				8BD1215023FB195D0097EB6A /* Assets.xcassets */,
 				8BD1215223FB195D0097EB6A /* Main.storyboard */,
-				8BD9728123FEBF4E00F32777 /* forwebview */,
 				8BD1215523FB195D0097EB6A /* Info.plist */,
 				8BD1215623FB195D0097EB6A /* iBabel.entitlements */,
 			);
@@ -394,7 +391,6 @@
 				A97C93337F392D24D663939C /* Web in Resources */,
 				8BD1215123FB195D0097EB6A /* Assets.xcassets in Resources */,
 				8BD1215423FB195D0097EB6A /* Main.storyboard in Resources */,
-				8BD9728223FEBF4E00F32777 /* forwebview in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -630,7 +626,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 5.0.3;
+				MARKETING_VERSION = 6.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.macinchem.iBabel;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
@@ -653,7 +649,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
-				MARKETING_VERSION = 5.0.3;
+				MARKETING_VERSION = 6.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.macinchem.iBabel;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;

@@ -2,34 +2,86 @@
 //  PrefsViewController.swift
 //  iBabel
 //
-//  Created by Chris Swain on 19/02/2020.
-//  Copyright © 2020 macinchem. All rights reserved.
+//  Settings: where to find Open Babel.
 //
 
-import Cocoa
+import SwiftUI
 
-class PrefsViewController: NSViewController {
+@MainActor
+final class SettingsModel: ObservableObject {
+    @Published var path = OpenBabel.savedPath ?? OpenBabel.detectPath() ?? ""
+    @Published var version = ""
+    @Published var message = ""
+    @Published var toolsFound: [String] = []
 
-    @IBOutlet weak var pathToobabel: NSTextField!
-    var readobabelPath = ""
-    
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        // Do view setup here.
-    
-    let readobabelPath = UserDefaults.standard.string(forKey: "pathToobabel")
-          //print(pathToobabel)
-         //Fill in text field in preferences, "Need Key" if api key nil
-           pathToobabel.stringValue = readobabelPath ?? "Need Path"
+    static let tools = ["obprop", "obrms", "obrotate", "obspectrophore", "obsym", "obtautomer", "obthermo", "obprobe"]
+
+    func check() async {
+        await OpenBabel.clearCache()
+        let p = path.trimmingCharacters(in: .whitespaces)
+        guard FileManager.default.isExecutableFile(atPath: p) else {
+            version = ""; toolsFound = []
+            message = p.isEmpty ? "No path set." : "No executable at that path."
+            return
+        }
+        UserDefaults.standard.set(p, forKey: OpenBabel.pathDefaultsKey)
+        version = await OpenBabel.version() ?? "Could not run obabel -V"
+        let dir = URL(fileURLWithPath: p).deletingLastPathComponent()
+        toolsFound = Self.tools.filter { FileManager.default.isExecutableFile(atPath: dir.appendingPathComponent($0).path) }
+        message = "Saved."
     }
-    
-    @IBAction func cancelButtonClicked(_ sender: Any) {
-         view.window?.close()
+
+    func detect() async {
+        if let found = OpenBabel.detectPath() {
+            path = found
+            await check()
+        } else {
+            message = "obabel was not found in the usual places (conda, Homebrew, /usr/local)."
+        }
     }
-    
-    
-    @IBAction func okButtonClicked(_ sender: Any) {
-        UserDefaults.standard.setValue(pathToobabel.stringValue, forKey: "pathToobabel")
-        view.window?.close()
+}
+
+struct SettingsView: View {
+    @StateObject private var model = SettingsModel()
+    var close: () -> Void = {}
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Open Babel").font(.headline)
+            HStack {
+                TextField("/path/to/obabel", text: $model.path).textFieldStyle(.roundedBorder)
+                Button("Choose…") {
+                    if let url = FilePanels.chooseFile(title: "Choose the obabel program") {
+                        model.path = url.path
+                        Task { await model.check() }
+                    }
+                }
+                Button("Detect") { Task { await model.detect() } }
+            }
+            if !model.version.isEmpty {
+                Label(model.version, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                Text("Other programs found: " + (model.toolsFound.isEmpty ? "none" : model.toolsFound.joined(separator: ", ")))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text(model.message).font(.caption).foregroundStyle(.secondary)
+            Text("Install with `conda install -c conda-forge openbabel` or `brew install open-babel`. Type `which obabel` in Terminal to find the path.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Done") { Task { await model.check(); close() } }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 560)
+        .task { await model.check() }
+    }
+}
+
+/// Storyboard scene for the Settings window.
+final class PrefsViewController: NSViewController {
+    override func loadView() {
+        let hosting = NSHostingView(rootView: SettingsView(close: { [weak self] in self?.view.window?.close() }))
+        hosting.frame = NSRect(x: 0, y: 0, width: 560, height: 240)
+        view = hosting
     }
 }

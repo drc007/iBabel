@@ -168,6 +168,54 @@ final class ObabelIntegrationTests: XCTestCase {
     }
 }
 
+final class ConvertIntegrationTests: XCTestCase {
+
+    func testConversionsWithNewOptions() async throws {
+        try XCTSkipUnless(OpenBabel.isConfigured)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ibabel-convert-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let input = dir.appendingPathComponent("in.smi")
+        try "[Na+].[O-]C(=O)c1ccccc1O salicylate\nCC(=O)Oc1ccccc1C(=O)O aspirin\n".write(to: input, atomically: true, encoding: .utf8)
+
+        var o = ConvertOptions()
+        o.inputPath = input.path
+        for (fmt, check) in [("smi", "salicylate"), ("mol2", "@<TRIPOS>MOLECULE"), ("svg", "<svg")] {
+            o.outputFormat = fmt
+            o.outputPath = dir.appendingPathComponent("out").path
+            let r = try await OpenBabel.runChecked(try o.arguments())
+            XCTAssertEqual(OpenBabel.convertedCount(in: r.errorOutput), 2, fmt)
+            let text = try String(contentsOfFile: o.resolvedOutputPath())
+            XCTAssertTrue(text.contains(check), fmt)
+        }
+
+        // Structure processing + titles: strip salt, neutralise, add property and descriptors.
+        o.outputFormat = "sdf"
+        o.outputPath = dir.appendingPathComponent("processed.sdf").path
+        o.removeSalts = true
+        o.neutralize = true
+        o.addToTitle = "_v2"
+        o.propertyName = "Source"; o.propertyValue = "iBabel test"
+        o.addDescriptors = "MW logP"
+        let r = try await OpenBabel.runChecked(try o.arguments())
+        XCTAssertEqual(OpenBabel.convertedCount(in: r.errorOutput), 2)
+        let sdf = try String(contentsOfFile: o.outputPath)
+        XCTAssertTrue(sdf.hasPrefix("salicylate_v2"))
+        XCTAssertTrue(sdf.contains("<Source>"))
+        XCTAssertTrue(sdf.contains("<MW>"))
+        XCTAssertFalse(sdf.contains(" Na "))           // salt removed
+
+        // Partial charges (note: obabel drops some charged salts with gasteiger + SDF output).
+        o.inputPath = input.path
+        o.removeSalts = false; o.neutralize = false; o.addToTitle = ""; o.propertyName = ""; o.addDescriptors = ""
+        o.partialCharge = "gasteiger"
+        o.outputFormat = "mol2"
+        o.outputPath = dir.appendingPathComponent("charges.mol2").path
+        let c = try await OpenBabel.runChecked(try o.arguments())
+        XCTAssertGreaterThanOrEqual(OpenBabel.convertedCount(in: c.errorOutput) ?? 0, 1)
+        XCTAssertTrue(try String(contentsOfFile: o.outputPath).contains("aspirin"))
+    }
+}
+
 final class SearchTests: XCTestCase {
 
     func testArguments() throws {
