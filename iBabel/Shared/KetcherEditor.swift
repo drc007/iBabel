@@ -18,6 +18,13 @@ final class KetcherController: ObservableObject {
     fileprivate weak var webView: WKWebView?
     private var pendingMolecule: String?
 
+    /// Called when a new editor web view starts loading; structures sent before it is
+    /// ready are queued and applied once it initialises.
+    fileprivate func editorWillLoad(_ webView: WKWebView) {
+        self.webView = webView
+        if isReady { isReady = false }
+    }
+
     fileprivate func editorDidInitialise() {
         isReady = true
         #if DEBUG
@@ -106,7 +113,7 @@ struct KetcherEditorView: NSViewRepresentable {
         #if DEBUG
         if #available(macOS 13.3, *) { webView.isInspectable = true }
         #endif
-        controller.webView = webView
+        controller.editorWillLoad(webView)
         webView.load(URLRequest(url: URL(string: "\(BundleSchemeHandler.scheme)://app/ketcher/index.html")!))
         return webView
     }
@@ -123,7 +130,8 @@ struct KetcherEditorView: NSViewRepresentable {
             if message.name == "jsLog" { NSLog("[Ketcher] %@", String(describing: message.body)); return }
             #endif
             Task { @MainActor in
-                if !controller.isReady { controller.editorDidInitialise() }
+                guard !controller.isReady, message.webView === controller.webView else { return }
+                controller.editorDidInitialise()
             }
         }
     }

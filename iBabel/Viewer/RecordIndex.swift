@@ -13,8 +13,36 @@ struct MoleculeRecord: Identifiable, Hashable {
     let id: Int                 // unique across the viewer
     let fileIndex: Int          // 1-based record number within its file
     let name: String
-    let smiles: String          // filled for SMILES files; empty otherwise
+    var smiles: String          // filled for SMILES files (and edited records); empty otherwise
     let source: URL
+    /// MDL molfile of the structure after editing in Ketcher; nil = unchanged.
+    var editedMolfile: String? = nil
+
+    var isEdited: Bool { editedMolfile != nil }
+    var editMark: String { isEdited ? "✎" : "" }
+}
+
+enum MolfileEdit {
+    /// The molfile with `name` as its title line, cut after "M  END".
+    static func normalised(_ molfile: String, name: String) -> String {
+        var lines = molfile.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        if let end = lines.firstIndex(where: { $0.hasPrefix("M  END") }) { lines = Array(lines[...end]) }
+        if lines.isEmpty { return molfile }
+        lines[0] = name
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// An SD record with the edited structure and the original record's data fields.
+    static func sdRecord(edited molfile: String, original: String?, name: String) -> String {
+        var record = normalised(molfile, name: name)
+        if let original, let range = original.range(of: "M  END") {
+            var tail = String(original[range.upperBound...])
+            if tail.hasPrefix("\r\n") { tail.removeFirst(2) } else if tail.hasPrefix("\n") { tail.removeFirst() }
+            record += tail
+        }
+        if !record.contains("$$$$") { record += "$$$$\n" }
+        return record.hasSuffix("\n") ? record : record + "\n"
+    }
 }
 
 final class RecordIndex: @unchecked Sendable {

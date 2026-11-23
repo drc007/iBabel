@@ -278,6 +278,20 @@ final class SearchTests: XCTestCase {
     }
 }
 
+final class MolfileEditTests: XCTestCase {
+    func testSDRecordKeepsDataFields() {
+        let edited = "\n  Ketcher 11232616\n\n  1  0  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 Cl  0  0\nM  END\n"
+        let original = "old\n  x\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n> <ID>\n42\n\n> <Source>\nX\n\n$$$$\n"
+        let rec = MolfileEdit.sdRecord(edited: edited, original: original, name: "mol7")
+        XCTAssertTrue(rec.hasPrefix("mol7\n  Ketcher"))
+        XCTAssertTrue(rec.contains(" Cl "))
+        XCTAssertTrue(rec.contains("M  END\n> <ID>\n42\n\n> <Source>\nX\n\n$$$$\n"))
+        XCTAssertEqual(rec.components(separatedBy: "$$$$").count, 2)
+        let bare = MolfileEdit.sdRecord(edited: edited, original: nil, name: "n")
+        XCTAssertTrue(bare.hasSuffix("M  END\n$$$$\n"))
+    }
+}
+
 final class RecordIndexTests: XCTestCase {
 
     func testSDFIndexAndRawRecords() async throws {

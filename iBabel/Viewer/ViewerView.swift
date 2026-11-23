@@ -28,6 +28,7 @@ final class ViewerViewModel: TaskViewModel {
     @Published var filterDescription = ""
     @Published var inputFormat = ""
     @Published var showEditor = false
+    @Published var editingID: MoleculeRecord.ID?
     let ketcher = KetcherController()
     private var indexes: [URL: RecordIndex] = [:]
     private var forward: AnyCancellable?
@@ -52,6 +53,8 @@ final class ViewerViewModel: TaskViewModel {
         var text = showing == total ? "\(total.formatted()) record\(total == 1 ? "" : "s")"
                                     : "Showing \(showing.formatted()) of \(total.formatted()) records"
         if selection.count > 1 { text += " · \(selection.count.formatted()) selected" }
+        let edited = records.filter(\.isEdited).count
+        if edited > 0 { text += " · \(edited) edited" }
         return text
     }
 
@@ -91,6 +94,12 @@ final class ViewerViewModel: TaskViewModel {
         return i
     }
 
+    /// obabel input for a record: its edited structure if it has one, otherwise the file record.
+    func input(for record: MoleculeRecord) throws -> (args: [String], stdin: Data?) {
+        if let mol = record.editedMolfile { return (["-imol", "-"], Data(mol.utf8)) }
+        return try index(for: record).obabelInput(record.fileIndex)
+    }
+
     // MARK: Display
 
     var selectedRecord: MoleculeRecord? {
@@ -103,13 +112,16 @@ final class ViewerViewModel: TaskViewModel {
             displayHTML = MoleculeHTML.message(selection.isEmpty ? "Select a record" : "\(selection.count) records selected")
             return
         }
-        let idx = index(for: record)
+        let source: (args: [String], stdin: Data?)
+        do { source = try input(for: record) } catch {
+            displayHTML = MoleculeHTML.message(error.localizedDescription); return
+        }
         let want3D = show3D, style = style3D
         let hl = highlight && !smartsExclude ? smarts : ""
         let hideH = hideHydrogens
         Task {
             do {
-                let (inArgs, stdin) = try idx.obabelInput(record.fileIndex)
+                let (inArgs, stdin) = source
                 if want3D {
                     var sdf = try await OpenBabel.runChecked(inArgs + ["-osdf"], stdin: stdin).output
                     if !Depiction.has3DCoordinates(sdf) {
@@ -117,7 +129,7 @@ final class ViewerViewModel: TaskViewModel {
                     }
                     displayHTML = MoleculeHTML.viewer3D(sdf, format: "sdf", style: style)
                 } else {
-                    var args = inArgs + ["-osvg", "-xC"] + (hideH ? ["-d"] : [])
+                    var args = inArgs + ["-osvg", "-xC", "-xd"] + (hideH ? ["-d"] : [])
                     if !hl.isEmpty { args += ["--highlight", "\(hl) red"] }
                     let svg = try await OpenBabel.runChecked(args, stdin: stdin).output
                     displayHTML = MoleculeHTML.fitted(svg)
@@ -142,7 +154,19 @@ final class ViewerViewModel: TaskViewModel {
             for (url, recs) in bySource {
                 let matches = try await self.index(for: recs[0]).matching(smarts: s, exclude: exclude, filter: f)
                 self.appendLog("\(url.lastPathComponent): \(matches.count) of \(recs.count) records match")
-                for r in recs where matches.contains(r.fileIndex) { keep.insert(r.id) }
+                for r in recs where !r.isEdited && matches.contains(r.fileIndex) { keep.insert(r.id) }
+            }
+            // Edited records are tested on their edited structures.
+            let edited = self.records.filter(\.isEdited)
+            if !edited.isEmpty {
+                let sd = edited.map { MolfileEdit.sdRecord(edited: $0.editedMolfile ?? "", original: nil, name: $0.name) }.joined()
+                var args = ["-isdf", "-", "-otxt", "--addinindex"]
+                if !s.isEmpty { args += [exclude ? "-v" : "-s", s] }
+                if !f.isEmpty { args += ["--filter", f] }
+                let out = try await OpenBabel.runChecked(args, stdin: Data(sd.utf8)).output
+                let hits = Set(out.split(separator: "\n").compactMap { $0.split(separator: " ").last.flatMap { Int($0) } })
+                for (i, r) in edited.enumerated() where hits.contains(i + 1) { keep.insert(r.id) }
+                self.appendLog("Edited records: \(hits.count) of \(edited.count) match")
             }
             // Filters narrow the current view; Clear filter shows everything again.
             self.visibleIDs = self.visibleIDs.map { $0.intersection(keep) } ?? keep
@@ -195,7 +219,10 @@ final class ViewerViewModel: TaskViewModel {
             var sd = ""
             for r in list {
                 let idx = self.index(for: r)
-                if idx.kind == .sdf, let raw = try idx.rawRecord(r.fileIndex) {
+                if let mol = r.editedMolfile {
+                    let original = idx.kind == .sdf ? try idx.rawRecord(r.fileIndex) : nil
+                    sd += MolfileEdit.sdRecord(edited: mol, original: original, name: r.name)
+                } else if idx.kind == .sdf, let raw = try idx.rawRecord(r.fileIndex) {
                     sd += raw.hasSuffix("\n") ? raw : raw + "\n"
                 } else {
                     let (args, stdin) = try idx.obabelInput(r.fileIndex)
@@ -266,22 +293,91 @@ final class ViewerViewModel: TaskViewModel {
         }
         if let s = shown.dropFirst().first { selection = [s.id] }
         if env["IBABEL_VIEWER_3D"] == "1" { show3D = true; refreshDisplay() }
+        if env["IBABEL_VIEWER_EDIT"] == "1", let target = shown.dropFirst().first {
+            // Simulate: edit record 2 → chlorobenzene amide, apply, filter on Cl, export.
+            edit(target.id)
+            while !ketcher.isReady { try? await Task.sleep(nanoseconds: 200_000_000) }
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            let before = (try? await ketcher.smiles()) ?? "?"
+            try? await ketcher.setMolecule("Clc1ccc(cc1)C(=O)N")
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            applyEdit()
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            let rec = records.first { $0.id == target.id }
+            NSLog("[EditTest] editorLoaded=%@ edited=%@ smiles=%@ count=%@", before, rec?.isEdited == true ? "yes" : "no", rec?.smiles ?? "", countText)
+            smarts = "[Cl]"
+            applyFilter()
+            while isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
+            NSLog("[EditTest] after Cl filter: %@ ; edited record shown=%@", countText, shown.contains { $0.id == target.id } ? "yes" : "no")
+            let out = TempFiles.url("edit-export.sdf")
+            var sd = ""
+            if let r = records.first(where: { $0.id == target.id }), let mol = r.editedMolfile {
+                sd = MolfileEdit.sdRecord(edited: mol, original: try? index(for: r).rawRecord(r.fileIndex), name: r.name)
+            }
+            try? sd.write(to: out, atomically: true, encoding: .utf8)
+            let check = (try? await OpenBabel.runChecked([out.path, "-ocan"]).output) ?? "?"
+            NSLog("[EditTest] export=%@ fields=%@ reread=%@", out.path,
+                  sd.components(separatedBy: "\n").filter { $0.hasPrefix(">") }.joined(separator: ","), check.trimmingCharacters(in: .whitespacesAndNewlines))
+            showEditor = false
+        }
     }
     #endif
 
     // MARK: Ketcher
 
-    func editSelected() {
-        guard let record = selectedRecord else { return }
-        let idx = index(for: record)
+    func editSelected() { edit(selectedRecord?.id) }
+
+    /// Opens the editor on a record (its edited version if it has one).
+    func edit(_ id: MoleculeRecord.ID?) {
+        guard let id, let record = records.first(where: { $0.id == id }) else { return }
+        editingID = id
         showEditor = true
         Task {
             do {
-                let (args, stdin) = try idx.obabelInput(record.fileIndex)
-                let mol = try await OpenBabel.runChecked(args + ["-omol"], stdin: stdin).output
+                let mol: String
+                if let edited = record.editedMolfile {
+                    mol = edited
+                } else {
+                    let (args, stdin) = try input(for: record)
+                    mol = try await OpenBabel.runChecked(args + ["-omol", "-l", "1"], stdin: stdin).output
+                }
                 try await ketcher.setMolecule(mol)
             } catch { status = error.localizedDescription }
         }
+    }
+
+    /// Replaces the record's structure in the list with the one in the editor.
+    func applyEdit() {
+        guard let id = editingID, let i = records.firstIndex(where: { $0.id == id }) else { showEditor = false; return }
+        Task {
+            do {
+                let mol = try await ketcher.molfile()
+                let smi = try await ketcher.smiles()
+                guard !smi.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    status = "The editor is empty; nothing applied."; return
+                }
+                records[i].editedMolfile = MolfileEdit.normalised(mol, name: records[i].name)
+                records[i].smiles = smi.trimmingCharacters(in: .whitespacesAndNewlines)
+                appendLog("Edited \(records[i].name) (record \(records[i].fileIndex)): \(records[i].smiles)")
+                showEditor = false
+                selection = [id]
+                refreshDisplay()
+            } catch { status = error.localizedDescription }
+        }
+    }
+
+    /// Restores the original structure of the selected records.
+    func revertEdits(_ ids: Set<MoleculeRecord.ID>) {
+        var n = 0
+        for i in records.indices where ids.contains(records[i].id) && records[i].isEdited {
+            records[i].editedMolfile = nil
+            records[i].smiles = index(for: records[i]).kind == .lines
+                ? ((try? index(for: records[i]).rawRecord(records[i].fileIndex))?
+                    .split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" }).first.map(String.init) ?? "")
+                : ""
+            n += 1
+        }
+        if n > 0 { appendLog("Reverted \(n) edited record\(n == 1 ? "" : "s")"); refreshDisplay() }
     }
 
     func copyEditorSmiles() {
@@ -351,15 +447,23 @@ struct ViewerView: View {
                 Text(model.filterDescription).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Table(model.shown, selection: $model.selection, sortOrder: $model.sortOrder) {
+                TableColumn("✎", value: \.editMark) { r in
+                    Text(r.editMark).foregroundStyle(.orange).help(r.isEdited ? "Edited in Ketcher" : "")
+                }.width(18)
                 TableColumn("#", value: \.fileIndex) { Text("\($0.fileIndex)").monospacedDigit() }.width(min: 40, ideal: 60)
                 TableColumn("Name", value: \.name)
                 TableColumn("SMILES", value: \.smiles)
                 TableColumn("File", value: \.source.lastPathComponent).width(min: 60, ideal: 120)
             }
             .onChange(of: model.selection) { _ in model.refreshDisplay() }
-            .contextMenu {
-                Button("Edit in Ketcher") { model.editSelected() }.disabled(model.selectedRecord == nil)
-                Button("Remove selected from list") { model.removeSelected() }.disabled(model.selection.isEmpty)
+            .contextMenu(forSelectionType: MoleculeRecord.ID.self) { ids in
+                Button("Edit in Ketcher") { model.edit(ids.first) }.disabled(ids.count != 1)
+                Button("Revert to original") { model.revertEdits(ids) }
+                    .disabled(!model.records.contains { ids.contains($0.id) && $0.isEdited })
+                Divider()
+                Button("Remove from list") { model.selection = ids; model.removeSelected() }.disabled(ids.isEmpty)
+            } primaryAction: { ids in
+                model.edit(ids.first)
             }
             HStack {
                 Button("Remove selected") { model.removeSelected() }.disabled(model.selection.isEmpty)
@@ -392,6 +496,9 @@ struct ViewerView: View {
                     Toggle("Hide H", isOn: $model.hideHydrogens)
                 }
                 Spacer()
+                if model.selectedRecord?.isEdited == true {
+                    Button("Revert") { model.revertEdits(model.selection) }
+                }
                 Button("Edit in Ketcher") { model.editSelected() }.disabled(model.selectedRecord == nil)
             }
             .onChange(of: model.show3D) { _ in model.refreshDisplay() }
@@ -401,22 +508,28 @@ struct ViewerView: View {
             HTMLView(html: model.displayHTML)
                 .border(Color(nsColor: .separatorColor))
             if let r = model.selectedRecord {
-                Text("\(r.name) — record \(r.fileIndex) of \(r.source.lastPathComponent)")
+                Text("\(r.name) — record \(r.fileIndex) of \(r.source.lastPathComponent)" + (r.isEdited ? " (edited)" : ""))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).textSelection(.enabled)
             }
         }
     }
 
     private var editorSheet: some View {
-        VStack(alignment: .leading) {
-            Text("Edit structure").font(.headline)
+        let record = model.records.first { $0.id == model.editingID }
+        return VStack(alignment: .leading) {
+            Text("Edit \(record?.name ?? "structure")" + (record.map { " — record \($0.fileIndex)" } ?? ""))
+                .font(.headline)
             KetcherEditorView(controller: model.ketcher).frame(minWidth: 760, minHeight: 520)
+                .overlay { if !model.ketcher.isReady { ProgressView("Loading editor…") } }
             HStack {
-                Text("Changes are not written back to the file. Copy the SMILES to use the edited structure.")
+                Text("Apply replaces the structure in this list (marked ✎); the original file is not changed. Use Export to save edited records — SD data fields are kept.")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Copy SMILES") { model.copyEditorSmiles() }.disabled(!model.ketcher.isReady)
-                Button("Done") { model.showEditor = false }.keyboardShortcut(.defaultAction)
+                Button("Cancel") { model.showEditor = false }.keyboardShortcut(.cancelAction)
+                Button("Apply") { model.applyEdit() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!model.ketcher.isReady)
             }
         }
         .padding()
