@@ -6,7 +6,7 @@ a molecule viewer and online look-ups (PubChem, CIR, ChEMBL, UniChem, RCSB PDB).
 ## Requirements
 
 - macOS 13 Ventura or later; Xcode 16+ to build (tested with Xcode 26.3).
-- Open Babel 3.x command-line tools. `conda install -c conda-forge openbabel` or
+- Open Babel 3.x command-line tools (tested with 3.2.1). `conda install -c conda-forge openbabel=3.2.1` or
   `brew install open-babel`. iBabel finds `obabel` in conda, Homebrew and `/usr/local`
   automatically; otherwise set the path in **iBabel ▸ Settings**.
 
@@ -14,7 +14,7 @@ a molecule viewer and online look-ups (PubChem, CIR, ChEMBL, UniChem, RCSB PDB).
 
 | Tab | What it does |
 |---|---|
-| **Convert** | Any obabel conversion. Formats come from the Open Babel 3 format list (alphabetical, with descriptions); per-format read/write options are read live from `obabel -H<format>`. Options are grouped as General, Titles & properties, and Structure processing. The exact command line is shown and can be edited and re-run. |
+| **Convert** | Any obabel conversion. Formats come from the Open Babel 3 format list (alphabetical, with descriptions, including 3.2's new `cjson` and `ket`); per-format read/write options are read live from `obabel -H<format>`. Options are grouped as General, Titles & properties, and Structure processing. The exact command line is shown and can be edited and re-run. |
 | **Search** | Substructure, exact and similarity searches, with a choice of fingerprint (FP2, FP3, FP4, MACCS, ECFP0–10). Fastsearch indexes are built per fingerprint (`<file>.<FP>.fs`) and reused. *Names only* returns just the molecule names. Queries can be drawn in **Ketcher**. |
 | **Tools** | obabel operations replacing the old standalone programs: `--gen3d`, `--conformer`, `--confab`, `--minimize`, `--energy`, `--align`. Also obprop, obrms, obrotate, obspectrophore (with similarity ranking), obsym, obtautomer, obthermo and obprobe, plus fast native file utilities (count, head, SD fields, split). |
 | **Viewer** | Browse records with a live count (“Showing N of M records”) that updates after filter and remove. 2D/3D display, SMARTS and property filters, export, and editing in Ketcher. |
@@ -59,9 +59,14 @@ From the obabel 3.x option list, these groups were left out for now:
 Everything else in the obabel option list is available on the Convert tab, or on the
 Tools tab for the force-field and conformer operations.
 
-## Known Open Babel issues seen during testing (conda-forge 3.1.0)
+## Known Open Babel issues seen during testing (conda-forge 3.2.1)
 
-- `obsym` crashes (segfault) on every molecule tried. iBabel reports the crash.
+- **The genetic-algorithm conformer search (`--conformer` without a method, obabel's
+  default) aborts every time in 3.2.1 and writes nothing.** It worked in 3.1.1. The
+  force-field methods (`--random`, `--weighted`, `--systematic`, `--fast`) work, so the Tools
+  tab now defaults to Random and explains the crash if GA is chosen. Confab is unaffected.
+- `obsym` crashed on every molecule in 3.1.x; fixed in 3.2.1. It prints the point group on
+  stderr, which the Tools tab shows in the results.
 - `--partialcharge gasteiger` writing SDF silently drops some charged salts
   (e.g. sodium salicylate): watch the “molecules converted” count.
 - `obabel` stops reading a SMILES file at the first blank line. The Viewer works around
@@ -69,4 +74,5 @@ Tools tab for the force-field and conformer operations.
 - `obrotate` exits with an error when any molecule lacks the SMARTS match, though it still
   writes the others. iBabel keeps the output and logs a warning.
 
-conda-forge also has Open Babel 3.2.1, which may fix some of these.
+`mae`/`maegz` and `xtc` are listed in the 3.2 documentation but are not built into the
+conda-forge package; iBabel marks them as not available in the installed obabel.

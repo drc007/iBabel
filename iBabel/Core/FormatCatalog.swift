@@ -2,8 +2,8 @@
 //  FormatCatalog.swift
 //  iBabel
 //
-//  The Open Babel file formats (from the Open Babel 3.x documentation and
-//  `obabel -L formats`), plus per-format read/write options parsed from `obabel -H<code>`.
+//  The Open Babel file formats (from the Open Babel 3.2 documentation and
+//  `obabel -L formats` of 3.2.1), plus per-format read/write options parsed from `obabel -H<code>`.
 //
 
 import Foundation
@@ -83,6 +83,7 @@ enum FormatCatalog {
         .init("cdxml", "ChemDraw CDXML format", read: true, write: true),
         .init("cht", "Chemtool format", read: false, write: true),
         .init("cif", "Crystallographic Information File", read: true, write: true),
+        .init("cjson", "Chemical JSON", read: true, write: true),
         .init("ck", "ChemKin format", read: true, write: true),
         .init("cml", "Chemical Markup Language", read: true, write: true),
         .init("cmlr", "CML Reaction format", read: true, write: true),
@@ -151,6 +152,7 @@ enum FormatCatalog {
         .init("jin", "Jaguar input format", read: true, write: true),
         .init("jout", "Jaguar output format", read: true, write: false),
         .init("k", "Compare molecules using InChI", read: false, write: true),
+        .init("ket", "Ketcher KET JSON format", read: true, write: true),
         .init("lmpdat", "The LAMMPS data format", read: false, write: true),
         .init("log", "Generic Output file format", read: true, write: false),
         .init("lpmd", "LPMD format", read: true, write: true),

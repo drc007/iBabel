@@ -19,6 +19,8 @@ final class FormatCatalogTests: XCTestCase {
         XCTAssertEqual(FormatCatalog.format(code: "wln")?.write, false)
         XCTAssertEqual(FormatCatalog.format(code: "mae")?.write, true)
         XCTAssertEqual(FormatCatalog.format(code: "xtc")?.read, true)
+        XCTAssertEqual(FormatCatalog.format(code: "ket")?.write, true)       // new in Open Babel 3.2
+        XCTAssertEqual(FormatCatalog.format(code: "cjson")?.read, true)
         XCTAssertFalse(FormatCatalog.all.contains { $0.description.hasSuffix("]") })
     }
 
@@ -159,6 +161,17 @@ final class ObabelIntegrationTests: XCTestCase {
         let r = try await OpenBabel.runChecked(["-:c1ccccc1O phenol", "-ocan"])
         XCTAssertTrue(r.output.hasPrefix("Oc1ccccc1"))
         XCTAssertEqual(OpenBabel.convertedCount(in: r.errorOutput), 1)
+    }
+
+    /// Every format the installed obabel reads or writes is in the catalog.
+    func testCatalogCoversInstalledObabel() async throws {
+        try XCTSkipUnless(OpenBabel.isConfigured, "obabel not installed")
+        let read = await OpenBabel.formatCodes(write: false)
+        let write = await OpenBabel.formatCodes(write: true)
+        XCTAssertTrue(read.subtracting(FormatCatalog.inputFormats.map(\.code)).isEmpty,
+                      "missing input formats: \(read.subtracting(FormatCatalog.inputFormats.map(\.code)))")
+        XCTAssertTrue(write.subtracting(FormatCatalog.outputFormats.map(\.code)).isEmpty,
+                      "missing output formats: \(write.subtracting(FormatCatalog.outputFormats.map(\.code)))")
     }
 
     func testFormatHelpParses() async throws {

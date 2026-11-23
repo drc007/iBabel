@@ -75,8 +75,15 @@ final class ToolsViewModel: TaskViewModel {
         clearResults()
         perform("Running \(kind.rawValue)") {
             let outURL = cmd.stdoutToFile ? URL(fileURLWithPath: s.outputPath) : nil
-            let result = try await self.runLogged(cmd.args, tool: cmd.tool, stdoutFile: outURL,
+            let result: ProcessResult
+            do {
+                result = try await self.runLogged(cmd.args, tool: cmd.tool, stdoutFile: outURL,
                                                  tolerateFailure: cmd.tool != "obabel")
+            } catch ProcessRunnerError.crashed where kind == .conformers && s.conformerMethod == .genetic {
+                self.appendLog("The genetic-algorithm conformer search crashes in Open Babel 3.2.1. "
+                               + "Choose Random, Weighted, Systematic or Fast systematic instead (they use a force field).")
+                throw ProcessRunnerError.crashed(command: "obabel --conformer", signal: 6)
+            }
             let text = outURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? result.output
             switch kind {
             case .properties:
@@ -84,6 +91,11 @@ final class ToolsViewModel: TaskViewModel {
             case .energy:
                 self.energyRows = ToolOutput.parseEnergies(text).enumerated()
                     .map { EnergyRow(id: $0, title: $1.title, smiles: $1.smiles, energy: $1.energy) }
+            case .symmetry:
+                // obsym prints the point group of each molecule on stderr.
+                let groups = result.errorOutput.split(separator: "\n").filter { $0.contains("Point Group") }
+                self.textOutput = groups.enumerated().map { "\($0 + 1): \($1)" }.joined(separator: "\n")
+                    + (outURL == nil ? "" : "\n\nSymmetrised structures saved to \(s.outputPath)")
             default:
                 self.textOutput = text.count > 200_000 ? String(text.prefix(200_000)) + "\n… (truncated; see the output file)" : text
             }
@@ -269,6 +281,11 @@ struct ToolDetail: View {
                     LabeledField("Conformers", text: s.nconf)
                 }
                 if model.settings.conformerMethod == .genetic {
+                    GridRow {
+                        Text("Note: the genetic algorithm crashes in Open Babel 3.2.1; the force-field methods work.")
+                            .font(.caption).foregroundStyle(.orange)
+                            .gridCellColumns(2)
+                    }
                     GridRow {
                         HStack {
                             LabeledField("Children", text: s.children)

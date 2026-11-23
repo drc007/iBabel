@@ -6,7 +6,9 @@
   long jobs, stderr and exit status are shown, and jobs can be cancelled.
 - UI rebuilt in SwiftUI inside the existing window and tab bar; 17 duplicated tool view
   controllers removed.
-- **Convert:** format list updated to Open Babel 3 (adds `wln`, `mae`/`maegz`, `xtc`; fixes
+- Tested against Open Babel 3.2.1 (conda-forge). The conformer tool defaults to a force-field
+  method because the genetic algorithm aborts in 3.2.1.
+- **Convert:** format list updated to Open Babel 3.2 (adds `wln`, `cjson`, `ket`, `mae`/`maegz`, `xtc`; fixes
   typos); per-format options read from `obabel -H`; new Titles & properties and Structure
   processing option groups; `--gen3d` speed; extra hydrogen modes; fixed options sticking
   after being unticked and output extensions in dotted folders; fast native Count and List fields.

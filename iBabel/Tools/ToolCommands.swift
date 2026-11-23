@@ -90,7 +90,7 @@ struct ToolSettings: Equatable {
 
     // Conformers
     enum ConformerMethod: String, CaseIterable, Identifiable {
-        case genetic = "Genetic algorithm (default)"
+        case genetic = "Genetic algorithm"
         case systematic = "Systematic"
         case fast = "Fast systematic (central bonds)"
         case random = "Random"
@@ -106,7 +106,9 @@ struct ToolSettings: Equatable {
             }
         }
     }
-    var conformerMethod = ConformerMethod.genetic
+    // The genetic algorithm (obabel's own default) aborts in Open Babel 3.2.1, so default to
+    // a force-field search, which works in every 3.x version.
+    var conformerMethod = ConformerMethod.random
     var nconf = "30"
     var children = "5"
     var mutability = "5"

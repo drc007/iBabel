@@ -56,14 +56,26 @@ final class ToolTests: XCTestCase {
         XCTAssertEqual(try records(s.outputPath), 2)
 
         s = settings(input: Self.mol3D, output: d.appendingPathComponent("conf.sdf").path)
-        s.nconf = "5"; s.convergence = "5"; s.gen3DFirst = false
-        _ = try await run(.conformers, s)
-        XCTAssertGreaterThanOrEqual(try records(s.outputPath), 2)
+        s.nconf = "5"; s.gen3DFirst = false
+        XCTAssertEqual(s.conformerMethod, .random)          // default avoids the 3.2.1 GA crash
+        for method in [ToolSettings.ConformerMethod.random, .weighted, .systematic] {
+            s.conformerMethod = method; s.forcefield = "MMFF94"
+            s.outputPath = d.appendingPathComponent("conf-\(method).sdf").path
+            _ = try await run(.conformers, s)
+            XCTAssertGreaterThanOrEqual(try records(s.outputPath), 2, "\(method)")
+        }
 
-        s.conformerMethod = .random; s.forcefield = "MMFF94"
-        s.outputPath = d.appendingPathComponent("conf-ff.sdf").path
-        _ = try await run(.conformers, s)
-        XCTAssertGreaterThanOrEqual(try records(s.outputPath), 2)
+        // Genetic algorithm: works in 3.1, aborts in 3.2.1.
+        s.conformerMethod = .genetic; s.convergence = "5"
+        s.outputPath = d.appendingPathComponent("conf-ga.sdf").path
+        let ga = try await run(.conformers, s, expectSuccess: false)
+        if ga.crashed || !ga.succeeded {
+            let version = await OpenBabel.version() ?? ""
+            print("note: GA conformer search failed (status \(ga.status)) with \(version)")
+            XCTAssertTrue(version.contains("3.2"), "GA conformer search only expected to fail on Open Babel 3.2")
+        } else {
+            XCTAssertGreaterThanOrEqual(try records(s.outputPath), 2)
+        }
 
         s = settings(input: Self.mol3D, output: d.appendingPathComponent("confab.sdf").path)
         s.confabMax = "100"; s.gen3DFirst = false
@@ -120,10 +132,10 @@ final class ToolTests: XCTestCase {
         s = settings(input: Self.mol3D)
         let sym = try await run(.symmetry, s, expectSuccess: false)
         if sym.crashed {
-            // obsym segfaults in some Open Babel 3.1 builds (seen with conda-forge 3.1.0).
-            print("note: obsym crashed with signal \(sym.status) — known Open Babel bug")
+            // obsym segfaults in Open Babel 3.1 (fixed in 3.2.1).
+            print("note: obsym crashed with signal \(sym.status) — known Open Babel 3.1 bug")
         } else {
-            XCTAssertTrue(sym.output.contains("Point Group"))
+            XCTAssertTrue((sym.output + sym.errorOutput).contains("Point Group"))
         }
 
         s = settings(input: Self.smiles)
