@@ -220,3 +220,31 @@ footer {
   font-size: .88rem;
 }
 footer .text { text-align: center; }
+
+/* Print / PDF */
+
+@page { size: A4; margin: 16mm 14mm; }
+
+@media print {
+  :root {
+    --bg: #fff; --bg-soft: #fff; --text: #1d1f23; --muted: #5d636e;
+    --rule: #d9dce2; --accent: #2463eb; --accent-soft: #eef3ff; --code-bg: #f1f3f6;
+    --shadow: none;
+  }
+  body { font-size: 10.5pt; line-height: 1.5; }
+  .topbar { display: none; }
+  header.hero { padding: 0 0 1.5rem; border-bottom: 1px solid var(--rule); margin-bottom: 1.5rem; }
+  section { padding: 0 0 1.5rem; }
+  section + section { break-before: page; }
+  section:nth-of-type(even) { background: none; }
+  .text, .gallery { max-width: none; }
+  .gallery { display: block; margin-top: 1rem; }
+  figure { break-inside: avoid; margin: 0 0 .9rem; }
+  figcaption { margin-top: .35rem; font-size: 8.5pt; }
+  figure img { max-height: 92mm; width: auto; max-width: 100%; margin: 0 auto; box-shadow: none; }
+  figure.small img { max-height: 70mm; }
+  h2, h3 { break-after: avoid; }
+  table, pre, .note { break-inside: avoid; }
+  a { color: var(--text); }
+  footer { border-top: 1px solid var(--rule); padding: 1rem 0 0; }
+}
