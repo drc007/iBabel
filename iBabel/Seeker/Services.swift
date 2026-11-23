@@ -269,11 +269,14 @@ enum RCSB {
         }
     }
 
-    static func imageURL(_ id: String) -> URL? {
+    /// Structure images on the RCSB CDN (pattern used by rcsb.org since 2026):
+    /// the biological assembly first, then the deposited model.
+    static func imageURLs(_ id: String) -> [URL] {
         let lower = id.lowercased()
-        guard lower.count == 4 else { return nil }
-        let mid = String(lower.dropFirst().prefix(2))
-        return URL(string: "https://cdn.rcsb.org/images/structures/\(mid)/\(lower)/\(lower)_assembly-1.jpeg")
+        guard lower.count == 4 else { return [] }
+        return ["assembly-1", "model-1"].compactMap {
+            URL(string: "https://cdn.rcsb.org/images/structures/pdb/\(lower)_\($0).jpeg")
+        }
     }
 
     static func fileURL(_ id: String, format: String) -> URL? {

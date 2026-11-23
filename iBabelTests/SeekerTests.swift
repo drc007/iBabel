@@ -64,6 +64,13 @@ final class SeekerTests: XCTestCase {
         XCTAssertEqual(e.method, "X-ray")
         XCTAssertTrue(e.title.contains("CRAMBIN"))
         XCTAssertEqual(e.resolution, "1.50 Å")
+        // Structure images (the CDN path changed once already).
+        for id in ["1CRN", "1OB4"] {
+            let url = try XCTUnwrap(RCSB.imageURLs(id).first)
+            var request = URLRequest(url: url); request.httpMethod = "HEAD"
+            let (_, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, url.absoluteString)
+        }
     }
 
     func testChEMBLNameSearch() async throws {

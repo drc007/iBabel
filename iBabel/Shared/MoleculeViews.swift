@@ -71,8 +71,27 @@ enum MoleculeHTML {
         """
     }
 
-    static func image(url: URL) -> String {
-        fitted("<img style=\"object-fit:contain\" src=\"\(url.absoluteString)\">")
+    static func image(url: URL) -> String { image(urls: [url]) }
+
+    /// An image that falls back to the next URL if one fails to load, and finally to a message
+    /// instead of a broken-image box.
+    static func image(urls: [URL]) -> String {
+        guard let first = urls.first else { return message("No image available") }
+        let rest = urls.dropFirst().map { "\"\($0.absoluteString)\"" }.joined(separator: ",")
+        return """
+        <!doctype html><html><head><meta charset="utf-8">
+        <style>html,body{margin:0;height:100%;background:white;display:flex;align-items:center;justify-content:center}
+        img{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain}
+        p{font:13px -apple-system;color:#888}</style></head>
+        <body><img id="i" src="\(first.absoluteString)">
+        <script>
+          var next = [\(rest)];
+          document.getElementById('i').onerror = function () {
+            if (next.length) { this.src = next.shift(); }
+            else { document.body.innerHTML = '<p>No image available</p>'; }
+          };
+        </script></body></html>
+        """
     }
 
     static func message(_ text: String) -> String {

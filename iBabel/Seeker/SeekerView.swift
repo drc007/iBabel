@@ -216,7 +216,7 @@ final class SeekerViewModel: TaskViewModel {
         info = InfoRow.rows(pairs)
         pageURL = e.pageURL
         currentSmiles = ""
-        if let url = RCSB.imageURL(e.id) { imageHTML = MoleculeHTML.image(url: url) }
+        imageHTML = MoleculeHTML.image(urls: RCSB.imageURLs(e.id))
     }
 
     // MARK: Actions
