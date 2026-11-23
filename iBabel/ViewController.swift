@@ -1,58 +1,20 @@
-////
-//  ViewController.swift
-//  MolSeeker
 //
-//  Created by Chris Swain on 09/02/2020.
-//  Copyright © 2020 Chris Swain. All rights reserved.
+//  ViewController.swift
+//  iBabel
+//
+//  Main window: hosts the tab view controller and checks Open Babel is available.
 //
 
 import Cocoa
-import WebKit
 
 class ViewController: NSViewController {
 
-    
-    var obabelPath = ""
-    
-    
-    override func viewDidLoad() {
-        super.viewDidLoad()
-
-        func dialogOKCancel(question: String, text: String) -> Bool
-               {
-                   let alert = NSAlert()
-                   alert.messageText = "You must add path to Openbabel in the preferences"
-                    alert.informativeText = "You can find the path by typing which obabel in a Terminal window"
-                alert.alertStyle = NSAlert.Style.warning
-                   alert.addButton(withTitle: "OK")
-                   alert.addButton(withTitle: "Cancel")
-                return alert.runModal() == NSApplication.ModalResponse.alertFirstButtonReturn
-               }
-        
-        obabelPath = UserDefaults.standard.string(forKey: "pathToobabel") ?? "Need obabel Path"
-               print(obabelPath)
-        if obabelPath == ""{
-        let answer = dialogOKCancel(question: "Ok?", text: "Choose your answer.")
-             }
-        // Do any additional setup after loading the view.
-    }
-
-    override var representedObject: Any? {
-        didSet {
-        // Update the view, if already loaded.
-           
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        view.window?.minSize = NSSize(width: 980, height: 700)
+        if !OpenBabel.isConfigured {
+            Alerts.show("Open Babel was not found",
+                        info: "iBabel needs the obabel command-line program. Install it (for example `conda install -c conda-forge openbabel` or `brew install open-babel`), then set its path in iBabel ▸ Settings.")
         }
     }
-    
-    //open help
-    @IBAction func openHelpURL(_ sender: AnyObject) {
-        let url = URL(string: "https://www.macinchem.org/ibabel/version4/iBabel4_0.php")
-        NSWorkspace.shared.open(url!)
-    }
-    
-    //quit app
-    @IBAction func quitApp(_ sender: Any) {
-        NSApplication.shared.terminate(self)
-    }
-    
 }

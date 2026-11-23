@@ -3,7 +3,6 @@
 //  iBabel
 //
 //  Created by Chris Swain on 17/02/2020.
-//  Copyright © 2020 macinchem. All rights reserved.
 //
 
 import Cocoa
@@ -11,17 +10,23 @@ import Cocoa
 @main
 class AppDelegate: NSObject, NSApplicationDelegate {
 
-
-
-    func applicationDidFinishLaunching(_ aNotification: Notification) {
-        // Insert code here to initialize your application
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        DebugSnapshots.runIfRequested()
+        #endif
     }
 
-    func applicationWillTerminate(_ aNotification: Notification) {
-        // Insert code here to tear down your application
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
     }
-   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-       return true
-   }
 
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
+        true
+    }
+
+    @IBAction func openHelpURL(_ sender: Any?) {
+        if let url = URL(string: "https://www.macinchem.org/ibabel/") {
+            NSWorkspace.shared.open(url)
+        }
+    }
 }
