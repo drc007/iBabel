@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		32B96B3636E09D3575928875 /* SeekerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 286F31401FADE3C34B03DAC2 /* SeekerTests.swift */; };
+		FF0B298B5362A6A404C7C49F /* SeekerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 783E1D711099FCDA14C2D594 /* SeekerView.swift */; };
+		2B167A7202AA521DBEE0B87A /* Services.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4152AEA404E636D36941B278 /* Services.swift */; };
 		318651184DB8DBC864A95E16 /* WebService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 254397DDFC1ABDC6C5EEE7F7 /* WebService.swift */; };
 		0521A74672188BEB2ECE70EA /* PubChem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CD5E53306AAF1D24884FC19 /* PubChem.swift */; };
 		0DF6844B2CD20B729A60AFA6 /* ViewerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 578A21383AA86B29DB46FB6A /* ViewerView.swift */; };
@@ -30,7 +33,6 @@
 		089D6DA58F1584B2C3E9D733 /* OpenBabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AA3BCB33D072B40212ABC1E /* OpenBabel.swift */; };
 		9D13A9C0141DBD05F50A7031 /* ProcessRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F1FD4FBDA5A14CDBC2EE566 /* ProcessRunner.swift */; };
 		8B877E83240945D60044FFB9 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8B9BA16823FBD47200B6EC7A /* Cocoa.framework */; };
-		8B9BA16423FBCD4800B6EC7A /* seekerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B9BA16323FBCD4800B6EC7A /* seekerController.swift */; };
 		8B9BA16723FBD44500B6EC7A /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8B9BA16623FBD44500B6EC7A /* WebKit.framework */; };
 		8BD1214D23FB195C0097EB6A /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BD1214C23FB195C0097EB6A /* AppDelegate.swift */; };
 		8BD1214F23FB195C0097EB6A /* ViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BD1214E23FB195C0097EB6A /* ViewController.swift */; };
@@ -60,6 +62,9 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		286F31401FADE3C34B03DAC2 /* SeekerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeekerTests.swift; sourceTree = "<group>"; };
+		783E1D711099FCDA14C2D594 /* SeekerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeekerView.swift; sourceTree = "<group>"; };
+		4152AEA404E636D36941B278 /* Services.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services.swift; sourceTree = "<group>"; };
 		254397DDFC1ABDC6C5EEE7F7 /* WebService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebService.swift; sourceTree = "<group>"; };
 		1CD5E53306AAF1D24884FC19 /* PubChem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PubChem.swift; sourceTree = "<group>"; };
 		578A21383AA86B29DB46FB6A /* ViewerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewerView.swift; sourceTree = "<group>"; };
@@ -83,7 +88,6 @@
 		1AA3BCB33D072B40212ABC1E /* OpenBabel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenBabel.swift; sourceTree = "<group>"; };
 		9F1FD4FBDA5A14CDBC2EE566 /* ProcessRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessRunner.swift; sourceTree = "<group>"; };
 		8B0E9D992411859C001A0DBC /* iBabelDebug.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = iBabelDebug.entitlements; sourceTree = "<group>"; };
-		8B9BA16323FBCD4800B6EC7A /* seekerController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = seekerController.swift; sourceTree = "<group>"; };
 		8B9BA16623FBD44500B6EC7A /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		8B9BA16823FBD47200B6EC7A /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = System/Library/Frameworks/Cocoa.framework; sourceTree = SDKROOT; };
 		8BD1214923FB195C0097EB6A /* iBabel.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = iBabel.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -130,6 +134,15 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		C34330DAF925D99C3D799922 /* Seeker */ = {
+			isa = PBXGroup;
+			children = (
+				783E1D711099FCDA14C2D594 /* SeekerView.swift */,
+				4152AEA404E636D36941B278 /* Services.swift */,
+			);
+			path = Seeker;
+			sourceTree = "<group>";
+		};
 		6DE1F53AEAD9353E578F9B18 /* Viewer */ = {
 			isa = PBXGroup;
 			children = (
@@ -232,6 +245,7 @@
 		8BD1214B23FB195C0097EB6A /* iBabel */ = {
 			isa = PBXGroup;
 			children = (
+				C34330DAF925D99C3D799922 /* Seeker */,
 				6DE1F53AEAD9353E578F9B18 /* Viewer */,
 				9A9667CEBC12CFDF7DAF183D /* Tools */,
 				7D4F43E5071907B52E8C4372 /* Search */,
@@ -246,7 +260,6 @@
 				8BE575E423FD2AD800937DD4 /* PrefsViewController.swift */,
 				8BD1215023FB195D0097EB6A /* Assets.xcassets */,
 				8BD1215223FB195D0097EB6A /* Main.storyboard */,
-				8B9BA16323FBCD4800B6EC7A /* seekerController.swift */,
 				8BD9728123FEBF4E00F32777 /* forwebview */,
 				8BD1215523FB195D0097EB6A /* Info.plist */,
 				8BD1215623FB195D0097EB6A /* iBabel.entitlements */,
@@ -257,6 +270,7 @@
 		8BD1215E23FB195D0097EB6A /* iBabelTests */ = {
 			isa = PBXGroup;
 			children = (
+				286F31401FADE3C34B03DAC2 /* SeekerTests.swift */,
 				F27B44419ADBC104C5DFDCF3 /* ToolTests.swift */,
 				8BD1215F23FB195D0097EB6A /* iBabelTests.swift */,
 				8BD1216123FB195D0097EB6A /* Info.plist */,
@@ -405,6 +419,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FF0B298B5362A6A404C7C49F /* SeekerView.swift in Sources */,
+				2B167A7202AA521DBEE0B87A /* Services.swift in Sources */,
 				318651184DB8DBC864A95E16 /* WebService.swift in Sources */,
 				0521A74672188BEB2ECE70EA /* PubChem.swift in Sources */,
 				0DF6844B2CD20B729A60AFA6 /* ViewerView.swift in Sources */,
@@ -425,7 +441,6 @@
 				63F5CCA78F138C6D595B560A /* FormatCatalog.swift in Sources */,
 				089D6DA58F1584B2C3E9D733 /* OpenBabel.swift in Sources */,
 				9D13A9C0141DBD05F50A7031 /* ProcessRunner.swift in Sources */,
-				8B9BA16423FBCD4800B6EC7A /* seekerController.swift in Sources */,
 				8BD1214F23FB195C0097EB6A /* ViewController.swift in Sources */,
 				8BE575E523FD2AD800937DD4 /* PrefsViewController.swift in Sources */,
 				8BD1214D23FB195C0097EB6A /* AppDelegate.swift in Sources */,
@@ -436,6 +451,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				32B96B3636E09D3575928875 /* SeekerTests.swift in Sources */,
 				B6A5668ED5EFCC91E2675A25 /* ToolTests.swift in Sources */,
 				8BD1216023FB195D0097EB6A /* iBabelTests.swift in Sources */,
 			);

@@ -17,8 +17,11 @@ enum WebServiceError: LocalizedError {
         switch self {
         case .notFound: return "Nothing was found."
         case .http(let code, let body):
-            let detail = body.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300)
-            return "The server returned HTTP \(code)" + (detail.isEmpty ? "." : ": \(detail)")
+            let detail = body.trimmingCharacters(in: .whitespacesAndNewlines)
+            if detail.isEmpty || detail.hasPrefix("<") {
+                return "The server returned HTTP \(code)" + (code >= 500 ? " (the service may be down; try again later)." : ".")
+            }
+            return "The server returned HTTP \(code): \(detail.prefix(300))"
         case .badURL: return "Could not build the request URL."
         case .decoding(let what): return "Unexpected response from the server (\(what))."
         }
