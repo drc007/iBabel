@@ -217,6 +217,41 @@ final class SearchTests: XCTestCase {
     }
 }
 
+final class RecordIndexTests: XCTestCase {
+
+    func testSDFIndexAndRawRecords() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("index-test.sdf")
+        let rec = { (name: String) in "\(name)\n  x\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n$$$$\n" }
+        try (rec("first") + rec("") + rec("third") + "\n").write(to: url, atomically: true, encoding: .utf8)
+        let index = RecordIndex(url: url)
+        let records = try await index.load(firstID: 10)
+        XCTAssertEqual(records.map(\.name), ["first", "mol2", "third"])
+        XCTAssertEqual(records.map(\.id), [10, 11, 12])
+        XCTAssertEqual(try index.rawRecord(3), rec("third"))
+        XCTAssertNil(try index.rawRecord(4))
+    }
+
+    func testSmilesIndexAndFilter() async throws {
+        try XCTSkipUnless(OpenBabel.isConfigured)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("index-test.smi")
+        try "c1ccccc1O phenol\n\nCCO ethanol 2\nc1ccccc1N\n".write(to: url, atomically: true, encoding: .utf8)
+        let index = RecordIndex(url: url)
+        let records = try await index.load(firstID: 0)
+        XCTAssertEqual(records.map(\.name), ["phenol", "ethanol 2", "mol3"])
+        XCTAssertEqual(records.map(\.smiles), ["c1ccccc1O", "CCO", "c1ccccc1N"])
+        // obabel skips the blank line too, so its indexes line up with ours.
+        let aromatic = try await index.matching(smarts: "c1ccccc1", exclude: false, filter: nil)
+        XCTAssertEqual(aromatic, [1, 3])
+        let notAromatic = try await index.matching(smarts: "c1ccccc1", exclude: true, filter: nil)
+        XCTAssertEqual(notAromatic, [2])
+        let light = try await index.matching(smarts: nil, exclude: false, filter: "MW<60")
+        XCTAssertEqual(light, [2])
+        let (args, stdin) = try index.obabelInput(2)
+        let out = try await OpenBabel.runChecked(args + ["-ocan"], stdin: stdin).output
+        XCTAssertTrue(out.hasPrefix("CCO"))
+    }
+}
+
 extension Array where Element: Equatable {
     func containsSequence(_ seq: [Element]) -> Bool {
         guard !seq.isEmpty, seq.count <= count else { return seq.isEmpty }
