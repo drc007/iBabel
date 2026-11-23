@@ -37,7 +37,8 @@ enum OpenBabel {
         if let p = savedPath, FileManager.default.isExecutableFile(atPath: p) {
             return URL(fileURLWithPath: p)
         }
-        if savedPath == nil, let found = detectPath() {
+        // Nothing saved, or the saved program has gone (moved, uninstalled): find another.
+        if let found = detectPath() {
             UserDefaults.standard.set(found, forKey: pathDefaultsKey)
             return URL(fileURLWithPath: found)
         }

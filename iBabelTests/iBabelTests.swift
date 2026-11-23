@@ -156,6 +156,19 @@ final class FileScannerTests: XCTestCase {
 
 final class ObabelIntegrationTests: XCTestCase {
 
+    /// A saved obabel path that no longer exists falls back to auto-detection.
+    func testStaleSavedPathFallsBack() throws {
+        try XCTSkipUnless(OpenBabel.detectPath() != nil, "no obabel in the usual places")
+        let defaults = UserDefaults.standard
+        let original = defaults.string(forKey: OpenBabel.pathDefaultsKey)
+        defer {
+            if let original { defaults.set(original, forKey: OpenBabel.pathDefaultsKey) }
+            else { defaults.removeObject(forKey: OpenBabel.pathDefaultsKey) }
+        }
+        defaults.set("/nonexistent/folder/obabel", forKey: OpenBabel.pathDefaultsKey)
+        XCTAssertEqual(OpenBabel.obabelURL?.path, OpenBabel.detectPath())
+    }
+
     func testConvertSmiles() async throws {
         try XCTSkipUnless(OpenBabel.isConfigured, "obabel not installed")
         let r = try await OpenBabel.runChecked(["-:c1ccccc1O phenol", "-ocan"])

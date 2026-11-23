@@ -9,14 +9,16 @@ import SwiftUI
 
 @MainActor
 final class SettingsModel: ObservableObject {
-    @Published var path = OpenBabel.savedPath ?? OpenBabel.detectPath() ?? ""
+    @Published var path = OpenBabel.obabelURL?.path ?? OpenBabel.savedPath ?? ""
     @Published var version = ""
     @Published var message = ""
     @Published var toolsFound: [String] = []
 
     static let tools = ["obprop", "obrms", "obrotate", "obspectrophore", "obsym", "obtautomer", "obthermo", "obprobe"]
 
-    func check() async {
+    /// Checks the path; saves it only when `save` is true (Choose, Detect, Done), not when the
+    /// window merely opens.
+    func check(save: Bool = true) async {
         await OpenBabel.clearCache()
         let p = path.trimmingCharacters(in: .whitespaces)
         guard FileManager.default.isExecutableFile(atPath: p) else {
@@ -24,11 +26,11 @@ final class SettingsModel: ObservableObject {
             message = p.isEmpty ? "No path set." : "No executable at that path."
             return
         }
-        UserDefaults.standard.set(p, forKey: OpenBabel.pathDefaultsKey)
+        if save { UserDefaults.standard.set(p, forKey: OpenBabel.pathDefaultsKey) }
         version = await OpenBabel.version() ?? "Could not run obabel -V"
         let dir = URL(fileURLWithPath: p).deletingLastPathComponent()
         toolsFound = Self.tools.filter { FileManager.default.isExecutableFile(atPath: dir.appendingPathComponent($0).path) }
-        message = "Saved."
+        message = save ? "Saved." : ""
     }
 
     func detect() async {
@@ -74,7 +76,7 @@ struct SettingsView: View {
         }
         .padding(20)
         .frame(width: 560)
-        .task { await model.check() }
+        .task { await model.check(save: false) }
     }
 }
 
