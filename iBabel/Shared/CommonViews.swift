@@ -192,35 +192,44 @@ private struct TableScrollConfigurator: NSViewRepresentable {
         }
 
         private func configure() {
-            // The probe sits in a background next to the table; search upwards for it.
-            var ancestor: NSView? = superview
-            for _ in 0..<6 {
-                guard let current = ancestor else { return }
-                if let table = Self.findTable(in: current), let scroll = table.enclosingScrollView {
-                    table.columnAutoresizingStyle = .noColumnAutoresizing
-                    scroll.hasHorizontalScroller = true
-                    scroll.autohidesScrollers = false
-                    scroll.scrollerStyle = .legacy
-                    #if DEBUG
-                    let docWidth = scroll.documentView?.frame.width ?? 0
-                    NSLog("[TableScroll] columns=%@ contentWidth=%.0f visibleWidth=%.0f horizontalScroller=%@",
-                          table.tableColumns.map(\.title).joined(separator: ","), docWidth,
-                          scroll.contentView.bounds.width, scroll.horizontalScroller?.isHidden == false ? "visible" : "hidden")
-                    NSLog("[TableScroll] scrollFrame=%@ scrollerFrame=%@", NSStringFromRect(scroll.frame),
-                          NSStringFromRect(scroll.horizontalScroller?.frame ?? .zero))
-                    if ProcessInfo.processInfo.environment["IBABEL_SCROLL_RIGHT"] == "1" {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                            let smilesX = table.tableColumns.firstIndex { $0.title == "SMILES" }.map { table.rect(ofColumn: $0).minX } ?? 0
-                            let x = min(max(0, smilesX - 20), max(0, docWidth - scroll.contentView.bounds.width))
-                            scroll.contentView.scroll(to: NSPoint(x: x, y: scroll.contentView.bounds.origin.y))
-                            scroll.reflectScrolledClipView(scroll.contentView)
-                        }
-                    }
-                    #endif
-                    return
-                }
-                ancestor = current.superview
+            // The probe sits (zero-sized) at the centre of the table it is attached to, so pick
+            // the table whose scroll view contains the probe — not just any table nearby.
+            guard let window, let root = window.contentView else { return }
+            let probePoint = convert(NSPoint(x: bounds.midX, y: bounds.midY), to: nil)
+            let candidates = Self.allTables(in: root).compactMap { t -> (NSTableView, NSScrollView)? in
+                guard let scroll = t.enclosingScrollView, !scroll.isHiddenOrHasHiddenAncestor else { return nil }
+                return scroll.convert(scroll.bounds, to: nil).insetBy(dx: -2, dy: -2).contains(probePoint) ? (t, scroll) : nil
             }
+            // Innermost (smallest) match wins.
+            guard let (table, scroll) = candidates.min(by: {
+                $0.1.frame.width * $0.1.frame.height < $1.1.frame.width * $1.1.frame.height
+            }) else { return }
+            table.columnAutoresizingStyle = .noColumnAutoresizing
+            scroll.hasHorizontalScroller = true
+            scroll.hasVerticalScroller = true
+            scroll.autohidesScrollers = false
+            scroll.scrollerStyle = .legacy
+            #if DEBUG
+            let docWidth = scroll.documentView?.frame.width ?? 0
+            NSLog("[TableScroll] columns=%@ contentWidth=%.0f visibleWidth=%.0f horizontalScroller=%@",
+                  table.tableColumns.map(\.title).joined(separator: ","), docWidth,
+                  scroll.contentView.bounds.width, scroll.horizontalScroller?.isHidden == false ? "visible" : "hidden")
+            if ProcessInfo.processInfo.environment["IBABEL_SCROLL_RIGHT"] == "1" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    let smilesX = table.tableColumns.firstIndex { $0.title == "SMILES" }.map { table.rect(ofColumn: $0).minX } ?? 0
+                    let x = min(max(0, smilesX - 20), max(0, docWidth - scroll.contentView.bounds.width))
+                    scroll.contentView.scroll(to: NSPoint(x: x, y: scroll.contentView.bounds.origin.y))
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                }
+            }
+            #endif
+        }
+
+        static func allTables(in view: NSView) -> [NSTableView] {
+            var out: [NSTableView] = []
+            if let t = view as? NSTableView { out.append(t) }
+            for sub in view.subviews { out += allTables(in: sub) }
+            return out
         }
 
         static func findTable(in view: NSView) -> NSTableView? {

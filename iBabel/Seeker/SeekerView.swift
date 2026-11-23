@@ -70,12 +70,17 @@ final class SeekerViewModel: TaskViewModel {
         guard !q.isEmpty else { status = "Enter something to search for."; return }
         clear()
         perform("Searching \(service.rawValue)") {
-            switch self.service {
-            case .pubchem: try await self.searchPubChem(q)
-            case .cir: try await self.searchCIR(q)
-            case .chembl: try await self.searchChEMBL(q)
-            case .unichem: try await self.searchUniChem(q)
-            case .pdb: try await self.searchPDB(q)
+            do {
+                switch self.service {
+                case .pubchem: try await self.searchPubChem(q)
+                case .cir: try await self.searchCIR(q)
+                case .chembl: try await self.searchChEMBL(q)
+                case .unichem: try await self.searchUniChem(q)
+                case .pdb: try await self.searchPDB(q)
+                }
+            } catch {
+                self.imageHTML = MoleculeHTML.message(error is CancellationError ? "Cancelled" : "No result")
+                throw error
             }
             if self.status.hasSuffix("…") { self.status = "" }
         }
@@ -134,11 +139,17 @@ final class SeekerViewModel: TaskViewModel {
 
     private func searchChEMBL(_ q: String) async throws {
         var query = q
-        if chemblMode == .inchikey && !LocalIdentifiers.looksLikeInChIKey(q) {
+        var mode = chemblMode
+        if mode == .name && LocalIdentifiers.looksLikeInChIKey(q) {
+            mode = .inchikey                       // an InChIKey typed as a "name"
+        } else if mode == .name && q.uppercased().hasPrefix("CHEMBL") && Int(q.dropFirst(6)) != nil {
+            mode = .chemblID
+        }
+        if mode == .inchikey && !LocalIdentifiers.looksLikeInChIKey(q) {
             query = try await LocalIdentifiers.inchiKey(fromSmiles: q)
             appendLog("Converted to InChIKey \(query)")
         }
-        chemblResults = try await ChEMBL.search(query, mode: chemblMode, similarity: Int(chemblSimilarity))
+        chemblResults = try await ChEMBL.search(query, mode: mode, similarity: Int(chemblSimilarity))
         chemblSelection = chemblResults.first?.id
         status = "\(chemblResults.count) molecule\(chemblResults.count == 1 ? "" : "s")"
         showChEMBLSelection()
@@ -388,15 +399,20 @@ struct SeekerView: View {
             if !model.chemblActivities.isEmpty {
                 Text("Bioactivities (highest pChEMBL first)").font(.headline)
                 Table(model.chemblActivities) {
-                    TableColumn("Target") { Text($0.target_pref_name ?? "") }
-                    TableColumn("Organism") { Text($0.target_organism ?? "") }.width(120)
-                    TableColumn("Type") { Text($0.standard_type ?? "") }.width(60)
+                    TableColumn("Target") { a in
+                        Text(a.target_pref_name ?? "").textSelection(.enabled).help(a.target_pref_name ?? "")
+                    }.width(min: 220, ideal: 320)
+                    TableColumn("Organism") { Text($0.target_organism ?? "").help($0.target_organism ?? "") }
+                        .width(min: 120, ideal: 170)
+                    TableColumn("Type") { Text($0.standard_type ?? "") }.width(min: 60, ideal: 80)
                     TableColumn("Value") {
                         Text([$0.standard_relation, $0.standard_value, $0.standard_units].compactMap { $0 }.joined(separator: " "))
-                    }.width(110)
-                    TableColumn("pChEMBL") { Text($0.pchembl_value ?? "") }.width(60)
+                            .monospacedDigit()
+                    }.width(min: 100, ideal: 140)
+                    TableColumn("pChEMBL") { Text($0.pchembl_value ?? "").monospacedDigit() }.width(min: 60, ideal: 70)
                 }
-                .frame(minHeight: 120)
+                .horizontalScrollBar()
+                .frame(minHeight: 140)
             }
         case .unichem where !model.unichemSources.isEmpty:
             Table(model.unichemSources) {
