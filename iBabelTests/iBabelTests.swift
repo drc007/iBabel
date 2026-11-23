@@ -240,10 +240,25 @@ final class SearchTests: XCTestCase {
         o.kind = .similarityThreshold
         XCTAssertThrowsError(try o.arguments(database: "/d/set.sdf", outputPath: nil))
         XCTAssertEqual(try o.arguments(database: "/d/set.fs", outputPath: "/d/hits.txt"),
-                       ["/d/set.fs", "-otxt", "-O", "/d/hits.txt", "-s", "c1ccccc1O", "-at0.7", "-aa"])
+                       ["/d/set.fs", "-otxt", "-O", "/d/hits.txt", "-s", "c1ccccc1O", "-at0.7"])
+        XCTAssertEqual(try o.arguments(database: "/d/set.fs", outputPath: nil, tanimotoInTitle: true),
+                       ["/d/set.fs", "-otxt", "-s", "c1ccccc1O", "-at0.7", "-aa"])
         o.fingerprint = "MACCS"; o.databasePath = "/d/set.sdf"
         XCTAssertEqual(try o.indexArguments(indexPath: "/d/set.MACCS.fs"),
                        ["/d/set.sdf", "-ofs", "-O", "/d/set.MACCS.fs", "-xfMACCS"])
+    }
+
+    func testScoreParsing() {
+        let hits = SearchViewModel.parseSmiles("c1ccccc1O\tphenol 0.8137\nCCO\t0.5\nCN\tmethyl amine 2\n", similarity: true)
+        XCTAssertEqual(hits.map(\.title), ["phenol", "", "methyl amine 2"])
+        XCTAssertEqual(hits.map(\.similarity), [0.8137, 0.5, nil])     // 2 is not a Tanimoto value
+        XCTAssertEqual(hits[0].similarityText, "0.814")
+        let plain = SearchViewModel.parseSmiles("CCO\tethanol 0.5\n", similarity: false)
+        XCTAssertEqual(plain[0].title, "ethanol 0.5")
+        XCTAssertNil(plain[0].similarity)
+        let names = SearchViewModel.parseNames("aspirin 1\nphenol 0.42\n", similarity: true)
+        XCTAssertEqual(names.map(\.title), ["aspirin", "phenol"])
+        XCTAssertEqual(names.map(\.similarity), [1, 0.42])
     }
 
     func testIndexedSimilarityWithChosenFingerprint() async throws {
@@ -269,6 +284,11 @@ final class SearchTests: XCTestCase {
         let names = r.output.split(separator: "\n").map(String.init)
         XCTAssertEqual(names.count, 2)
         XCTAssertEqual(names.first, "phenol")
+        // With -aa the score comes back attached to the title and is split off.
+        let scored = try await OpenBabel.runChecked(try o.arguments(database: idx.path, outputPath: nil, tanimotoInTitle: true))
+        let parsed = SearchViewModel.parseNames(scored.output, similarity: true)
+        XCTAssertEqual(parsed.first?.title, "phenol")
+        XCTAssertEqual(parsed.first?.similarity, 1.0)
 
         o.kind = .substructure
         o.namesOnly = false

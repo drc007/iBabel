@@ -29,7 +29,7 @@ struct SearchOptions: Equatable {
     var databaseFormat = ""         // "" = from extension
     var fingerprint = "FP2"
     var maxCandidates = ""          // -al#
-    var addTanimotoToTitle = true   // -aa
+    var addTanimotoToTitle = false  // -aa in the titles of a saved hits file
     var namesOnly = false           // -otxt
 
     var databaseIsIndex: Bool {
@@ -51,8 +51,10 @@ struct SearchOptions: Equatable {
 
     /// Arguments for searching `database` (the .fs index for indexed searches),
     /// writing either to `outputPath` or, if nil, to stdout in `stdoutFormat`.
+    /// `tanimotoInTitle` overrides `addTanimotoToTitle` (the results table always asks for the
+    /// score so it can show it in its own column).
     func arguments(database: String, outputPath: String?, outputFormat: String = "",
-                   stdoutFormat: String = "smi") throws -> [String] {
+                   stdoutFormat: String = "smi", tanimotoInTitle: Bool? = nil) throws -> [String] {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { throw BuildError.noQuery }
         guard !database.isEmpty else { throw BuildError.noDatabase }
@@ -84,7 +86,7 @@ struct SearchOptions: Equatable {
             a += ["-s", q, "-at\(n)"]
         }
         if indexed {
-            if kind.isSimilarity && addTanimotoToTitle { a.append("-aa") }
+            if kind.isSimilarity && (tanimotoInTitle ?? addTanimotoToTitle) { a.append("-aa") }
             if let n = Int(maxCandidates), n > 0 { a.append("-al\(n)") }
         }
         return a

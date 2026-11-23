@@ -13,6 +13,12 @@ struct SearchHit: Identifiable, Hashable {
     let id: Int
     let smiles: String
     let title: String
+    var similarity: Double? = nil
+
+    var similarityText: String { similarity.map { String(format: "%.3f", $0) } ?? "" }
+    /// For sorting: results without a score sort last.
+    var similaritySort: Double { similarity ?? -1 }
+    var rank: Int { id + 1 }
 }
 
 @MainActor
@@ -22,7 +28,9 @@ final class SearchViewModel: TaskViewModel {
     @Published var outputFormat = ""
     @Published var fingerprints: [(id: String, description: String)] = []
     @Published var hits: [SearchHit] = []
-    @Published var names: [String] = []
+    @Published var names: [SearchHit] = []          // names-only results (smiles empty)
+    @Published var sortOrder = [KeyPathComparator(\SearchHit.rank)]
+    @Published var lastSearchWasSimilarity = false
     @Published var selectedHit: SearchHit.ID?
     @Published var depictionHTML = MoleculeHTML.message("Select a result to see its structure")
     @Published var indexInfo = ""
@@ -127,33 +135,80 @@ final class SearchViewModel: TaskViewModel {
             }
 
             let outPath = out.isEmpty ? nil : out
-            let args = try opts.arguments(database: database, outputPath: outPath, outputFormat: self.outputFormat)
-            let result = try await self.runLogged(args)
-            let count = OpenBabel.convertedCount(in: result.errorOutput) ?? 0
+            let similarity = opts.kind.isSimilarity
+            self.lastSearchWasSimilarity = similarity
+            var count = 0
 
-            if opts.namesOnly {
-                let text = outPath.flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? result.output
-                self.names = text.split(separator: "\n").map { String($0) }
-            } else if let outPath {
-                // Preview the saved hits as SMILES.
-                let preview = try await OpenBabel.run([outPath, "-osmi", "-l", "\(Self.previewLimit)"])
-                self.hits = Self.parseSmiles(preview.output)
+            if similarity {
+                // Results table: always ask obabel for the score (-aa) and show it in its own column.
+                let display = try opts.arguments(database: database, outputPath: nil, tanimotoInTitle: true)
+                let result = try await self.runLogged(display)
+                count = OpenBabel.convertedCount(in: result.errorOutput) ?? 0
+                if opts.namesOnly {
+                    self.names = Self.parseNames(result.output, similarity: true)
+                } else {
+                    self.hits = Self.parseSmiles(result.output, similarity: true)
+                }
+                // Saved file: titles get the score only if "Tanimoto in saved titles" is ticked.
+                if let outPath {
+                    try await self.runLogged(try opts.arguments(database: database, outputPath: outPath,
+                                                                 outputFormat: self.outputFormat))
+                    self.appendLog("Saved hits to \(outPath)")
+                }
             } else {
-                self.hits = Self.parseSmiles(result.output)
+                let args = try opts.arguments(database: database, outputPath: outPath, outputFormat: self.outputFormat)
+                let result = try await self.runLogged(args)
+                count = OpenBabel.convertedCount(in: result.errorOutput) ?? 0
+                if opts.namesOnly {
+                    let text = outPath.flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? result.output
+                    self.names = Self.parseNames(text, similarity: false)
+                } else if let outPath {
+                    // Preview the saved hits as SMILES.
+                    let preview = try await OpenBabel.run([outPath, "-osmi", "-l", "\(Self.previewLimit)"])
+                    self.hits = Self.parseSmiles(preview.output, similarity: false)
+                } else {
+                    self.hits = Self.parseSmiles(result.output, similarity: false)
+                }
             }
+            self.sortOrder = [KeyPathComparator(\SearchHit.rank)]
             self.status = "\(count) hit\(count == 1 ? "" : "s")" +
                 (count > Self.previewLimit && !opts.namesOnly ? " (showing first \(Self.previewLimit))" : "")
         }
     }
 
-    nonisolated static func parseSmiles(_ text: String) -> [SearchHit] {
+    /// Parses "SMILES<TAB>title" lines. For similarity searches run with -aa, obabel appends the
+    /// Tanimoto coefficient to the title; it is split off into `similarity`.
+    nonisolated static func parseSmiles(_ text: String, similarity: Bool = false) -> [SearchHit] {
         text.split(separator: "\n").prefix(previewLimit).enumerated().map { i, line in
             let parts = line.split(separator: "\t", maxSplits: 1)
             let smiles = String(parts.first ?? "")
-            let title = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespaces) : ""
-            return SearchHit(id: i, smiles: smiles, title: title)
+            let rawTitle = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespaces) : ""
+            let (title, score) = similarity ? splitScore(rawTitle) : (rawTitle, nil)
+            return SearchHit(id: i, smiles: smiles, title: title, similarity: score)
         }
     }
+
+    /// Parses names-only (-otxt) output, one title per line.
+    nonisolated static func parseNames(_ text: String, similarity: Bool) -> [SearchHit] {
+        text.split(separator: "\n", omittingEmptySubsequences: false)
+            .dropLast(text.hasSuffix("\n") ? 1 : 0)
+            .enumerated().map { i, line in
+                let raw = line.trimmingCharacters(in: .whitespaces)
+                let (title, score) = similarity ? splitScore(raw) : (raw, nil)
+                return SearchHit(id: i, smiles: "", title: title, similarity: score)
+            }
+    }
+
+    /// "aspirin 0.8125" -> ("aspirin", 0.8125); "0.5" -> ("", 0.5).
+    nonisolated static func splitScore(_ title: String) -> (String, Double?) {
+        guard let last = title.split(separator: " ").last, let value = Double(last), value >= 0, value <= 1 else {
+            return (title, nil)
+        }
+        return (String(title.dropLast(last.count)).trimmingCharacters(in: .whitespaces), value)
+    }
+
+    var sortedHits: [SearchHit] { hits.sorted(using: sortOrder) }
+    var sortedNames: [SearchHit] { names.sorted(using: sortOrder) }
 
     func showSelected() {
         guard let id = selectedHit, let hit = hits.first(where: { $0.id == id }) else { return }
@@ -184,9 +239,12 @@ final class SearchViewModel: TaskViewModel {
     /// and logs what the editor holds (for snapshot checks).
     func debugSearch() async {
         let parts = (ProcessInfo.processInfo.environment["IBABEL_SEARCH"] ?? "").components(separatedBy: "|")
-        guard parts.count == 2 else { return }
+        guard parts.count >= 2 else { return }
         options.databasePath = parts[0]
         options.query = parts[1]
+        if parts.count > 2, let n = Int(parts[2].replacingOccurrences(of: "top", with: "")) {
+            options.kind = .similarityTop; options.topN = "\(n)"
+        }
         while !ketcher.isReady { try? await Task.sleep(nanoseconds: 200_000_000) }
         search()
         while isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
@@ -205,8 +263,11 @@ final class SearchViewModel: TaskViewModel {
     #endif
 
     func copyResults() {
-        let text = options.namesOnly ? names.joined(separator: "\n")
-            : hits.map { $0.smiles + "\t" + $0.title }.joined(separator: "\n")
+        let rows = options.namesOnly ? sortedNames : sortedHits
+        let text = rows.map { hit in
+            ([options.namesOnly ? nil : hit.smiles, hit.title, lastSearchWasSimilarity ? hit.similarityText : nil]
+                .compactMap { $0 }).joined(separator: "\t")
+        }.joined(separator: "\n")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         status = "Copied"
@@ -311,7 +372,7 @@ struct SearchView: View {
             HStack {
                 Text("").frame(width: 90)
                 Toggle("Names only", isOn: $model.options.namesOnly).help("Return just the molecule names (-otxt)")
-                Toggle("Tanimoto in title", isOn: $model.options.addTanimotoToTitle).help("Append the Tanimoto score to each title (-aa)")
+                Toggle("Tanimoto in saved titles", isOn: $model.options.addTanimotoToTitle).help("Also append the Tanimoto score to each title in the saved hits file (-aa). The results table always shows it in its own column.")
                     .disabled(!model.options.kind.isSimilarity)
                 Text("Max candidates")
                 TextField("4000", text: $model.options.maxCandidates).frame(width: 60)
@@ -343,11 +404,18 @@ struct SearchView: View {
                         .disabled(model.hits.isEmpty && model.names.isEmpty)
                 }
                 if model.options.namesOnly {
-                    List(model.names, id: \.self) { Text($0).textSelection(.enabled) }
+                    Table(model.sortedNames, sortOrder: $model.sortOrder) {
+                        TableColumn("#", value: \.rank) { Text("\($0.rank)").foregroundStyle(.secondary) }.width(40)
+                        TableColumn("Name", value: \.title) { Text($0.title).textSelection(.enabled) }
+                        TableColumn("Similarity", value: \.similaritySort) { Text($0.similarityText).monospacedDigit() }
+                            .width(min: 60, ideal: 80, max: 100)
+                    }
                 } else {
-                    Table(model.hits, selection: $model.selectedHit) {
-                        TableColumn("#") { Text("\($0.id + 1)").foregroundStyle(.secondary) }.width(40)
+                    Table(model.sortedHits, selection: $model.selectedHit, sortOrder: $model.sortOrder) {
+                        TableColumn("#", value: \.rank) { Text("\($0.rank)").foregroundStyle(.secondary) }.width(40)
                         TableColumn("Title", value: \.title).width(min: 80, ideal: 140)
+                        TableColumn("Similarity", value: \.similaritySort) { Text($0.similarityText).monospacedDigit() }
+                            .width(min: 60, ideal: 80, max: 100)
                         TableColumn("SMILES", value: \.smiles)
                     }
                     .onChange(of: model.selectedHit) { _ in model.showSelected() }
