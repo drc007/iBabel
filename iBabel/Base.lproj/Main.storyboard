@@ -694,7 +694,7 @@
                     <window key="window" title="Settings" allowsToolTipsWhenApplicationIsInactive="NO" autorecalculatesKeyViewLoop="NO" releasedWhenClosed="NO" visibleAtLaunch="NO" frameAutosaveName="" animationBehavior="default" id="dQj-b6-Boh">
                         <windowStyleMask key="styleMask" titled="YES" closable="YES"/>
                         <windowPositionMask key="initialPositionMask" leftStrut="YES" rightStrut="YES" topStrut="YES" bottomStrut="YES"/>
-                        <rect key="contentRect" x="294" y="313" width="560" height="240"/>
+                        <rect key="contentRect" x="294" y="313" width="560" height="280"/>
                         <rect key="screenRect" x="0.0" y="0.0" width="1920" height="1057"/>
                         <connections>
                             <outlet property="delegate" destination="MNZ-i7-Dls" id="LfX-yW-ws2"/>
@@ -713,7 +713,7 @@
             <objects>
                 <viewController title="Settings" id="HnX-5k-KGr" customClass="PrefsViewController" customModule="iBabel" customModuleProvider="target" sceneMemberID="viewController">
                     <view key="view" id="eEF-bv-SaK">
-                        <rect key="frame" x="0.0" y="0.0" width="560" height="240"/>
+                        <rect key="frame" x="0.0" y="0.0" width="560" height="280"/>
                         <autoresizingMask key="autoresizingMask"/>
                     </view>
                 </viewController>

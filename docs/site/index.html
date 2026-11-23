@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>iBabel 6 — a Mac interface for Open Babel</title>
+  <meta name="description" content="iBabel is a native macOS application for Open Babel: file conversion, substructure and similarity searching, molecular tools, a structure viewer and online look-ups.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="topbar">
+  <nav>
+    <a class="brand" href="#top">iBabel 6</a>
+    <a href="#install">Install</a>
+    <a href="#convert">Convert</a>
+    <a href="#search">Search</a>
+    <a href="#tools">Tools</a>
+    <a href="#viewer">Viewer</a>
+    <a href="#seeker">Seeker</a>
+    <a href="#new">What’s new</a>
+  </nav>
+</div>
+
+<header class="hero" id="top">
+  <div class="text">
+    <h1>iBabel</h1>
+    <p class="lede">A native macOS application for <a href="https://openbabel.org">Open Babel</a>: convert between more than 140 chemical file formats, search structure files, run Open Babel’s molecular tools, browse and edit molecules, and look compounds up online — without the command line.</p>
+    <ul class="badges">
+      <li>macOS 13 or later</li>
+      <li>Open Babel 3.2.1</li>
+      <li>Ketcher structure editor</li>
+      <li>3D viewer</li>
+      <li>PubChem · ChEMBL · UniChem · PDB</li>
+    </ul>
+  </div>
+</header>
+
+<!-- ============================================================ -->
+<section id="install">
+  <div class="text">
+    <h2><span class="kicker">Getting started</span>Installation and settings</h2>
+    <p>iBabel is a graphical front end, so it needs the Open Babel command-line programs installed on your Mac. Install them with conda or Homebrew:</p>
+<pre><code>conda install -c conda-forge openbabel=3.2.1
+# or
+brew install open-babel</code></pre>
+    <ol class="steps">
+      <li>Copy <code>iBabel.app</code> into your Applications folder and open it.</li>
+      <li>iBabel looks for <code>obabel</code> in the usual places (conda, Homebrew, <code>/usr/local</code>) and uses the first one it finds.</li>
+      <li>To use a different copy, choose <strong>iBabel ▸ Settings…</strong> and enter the path to <code>obabel</code>. Click <strong>Choose…</strong> to pick it in Finder, or <strong>Detect</strong> to search again. To find the path, type <code>which obabel</code> in Terminal.</li>
+      <li>Settings confirms the Open Babel version and lists the other Open Babel programs found next to it. The Tools tab uses them (obprop, obrms, obspectrophore and so on).</li>
+    </ol>
+    <div class="note"><p>iBabel runs Open Babel directly. It doesn’t go through a shell, so file names, SMILES and SMARTS containing spaces, quotes or other special characters work as typed.</p></div>
+  </div>
+  <div class="gallery">
+    <figure class="small">
+      <img src="images/settings.png" width="560" height="244" alt="The Settings window showing the path to obabel, the detected Open Babel 3.2.1 version and the other Open Babel programs found">
+      <figcaption>Settings: the path to <code>obabel</code>, the version found, and the companion programs available to the Tools tab.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="convert">
+  <div class="text">
+    <h2><span class="kicker">Convert</span>File conversion</h2>
+    <p>Convert between any of the formats Open Babel reads and writes, from SMILES, SD and mol2 to PDB, mmCIF, InChI, quantum-chemistry inputs, and Open Babel 3.2’s new Chemical JSON and Ketcher KET formats. The format menus are alphabetical with full descriptions, and formats your installed copy of Open Babel can’t handle are marked.</p>
+    <ul class="features">
+      <li><strong>Format options from Open Babel itself.</strong> The read and write options for each format are read live from <code>obabel -H</code>, so they always match the installed version.</li>
+      <li><strong>General:</strong> hydrogens (add, delete, pH-dependent, polar or non-polar only), 2D and 3D coordinates with a speed/quality choice, salt stripping, unique molecules, canonical order, joining and splitting, gzip output, record ranges, SMARTS and property filters.</li>
+      <li><strong>Titles &amp; properties:</strong> add text, the file name or an index to titles; set a property; add calculated descriptors (MW, logP, TPSA…) as SD fields; delete fields.</li>
+      <li><strong>Structure processing:</strong> separate fragments, neutralise charges, partial charges (Gasteiger, MMFF94, EEM, QEq…), fill crystal unit cells, read or write conformers.</li>
+      <li><strong>See the command.</strong> The exact <code>obabel</code> command line is shown and can be edited and run, so the GUI also helps you learn the command-line options.</li>
+      <li><strong>Count and List fields</strong> read SD and SMILES files directly. They count a multi-gigabyte file in about a second.</li>
+    </ul>
+  </div>
+  <div class="gallery two">
+    <figure>
+      <img src="images/convert.png" width="1150" height="820" alt="The Convert tab converting an SD file to SMILES with salt removal, 2D coordinates and added descriptors">
+      <figcaption>Converting an SD file to SMILES. The options chosen appear as the obabel command, and the log reports the number of molecules converted.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/convert-structure.png" width="1150" height="820" alt="The Structure processing options of the Convert tab">
+      <figcaption>The <em>Structure processing</em> options: fragments, neutralisation, partial charges, unit cells and conformers.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="search">
+  <div class="text">
+    <h2><span class="kicker">Search</span>Substructure and similarity searching</h2>
+    <p>Search a structure file by substructure, exact match or similarity. Type a SMILES or SMARTS query, or draw it in the built-in <a href="https://lifescience.opensource.epam.com/ketcher/">Ketcher</a> editor, which runs entirely on your Mac.</p>
+    <ul class="features">
+      <li><strong>Choice of fingerprint</strong> for similarity: FP2, FP3, FP4, MACCS or ECFP0–ECFP10. iBabel builds a fastsearch index for each fingerprint the first time it’s needed and reuses it until the data file changes.</li>
+      <li><strong>Similarity results</strong> show the Tanimoto coefficient in its own column. Results can be sorted by any column, and a horizontal scroll bar brings long SMILES into view.</li>
+      <li><strong>Names only</strong> returns just the molecule names, for quick lists from large databases.</li>
+      <li><strong>Draw ↔ query.</strong> Use the drawn structure as SMILES or SMARTS, load the query text into the editor, or double-click a hit to send it to Ketcher and refine it as the next query.</li>
+      <li>Selecting a hit shows its structure, with substructure matches highlighted.</li>
+    </ul>
+  </div>
+  <div class="gallery">
+    <figure>
+      <img src="images/search-similarity.png" width="1150" height="820" alt="The Search tab: Ketcher editor on the left, similarity search form and results with a Similarity column on the right">
+      <figcaption>A top-15 similarity search with the FP2 fingerprint. The selected hit has been sent to Ketcher for editing, and the Tanimoto scores have their own column.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="tools">
+  <div class="text">
+    <h2><span class="kicker">Tools</span>Open Babel’s molecular tools</h2>
+    <p>Pick a tool in the sidebar, fill in a short form and press Run. Results appear as tables or a 3D preview, the command and any messages appear in the log, and long jobs can be cancelled.</p>
+    <h3>Open Babel operations</h3>
+    <ul class="features">
+      <li><strong>Generate 3D</strong> coordinates (<code>--gen3d</code>, fastest to best).</li>
+      <li><strong>Conformer search:</strong> random, weighted-rotor, systematic or genetic algorithm (<code>--conformer</code>) with a choice of force field.</li>
+      <li><strong>Confab</strong> diverse conformer generation with RMSD and energy cut-offs.</li>
+      <li><strong>Minimise</strong> and <strong>Energy</strong> with GAFF, Ghemical, MMFF94, MMFF94s or UFF. Energies are listed in a table.</li>
+      <li><strong>Align / fit</strong> molecules to a reference on a SMARTS match.</li>
+    </ul>
+    <h3>Open Babel programs</h3>
+    <ul class="features">
+      <li><strong>Properties</strong> (formula, mass, logP, PSA, MR, rings…), <strong>RMSD</strong>, <strong>torsion rotation</strong>, <strong>symmetry</strong>, <strong>tautomers</strong>, <strong>thermochemistry</strong> and <strong>probe grids</strong>.</li>
+      <li><strong>Spectrophores™</strong> with all calculation options, plus ranking of a whole file by similarity to a query molecule.</li>
+    </ul>
+    <h3>File utilities</h3>
+    <p>Count lines and records, show the first lines, list SD field names, and split large files into pieces. These read the file directly and are very fast:</p>
+    <table>
+      <thead><tr><th>Counting an 8 GB SD file (2.9 million records)</th><th class="num">Time</th></tr></thead>
+      <tbody>
+        <tr><td><code>wc -l</code> (lines)</td><td class="num">7.4 s</td></tr>
+        <tr><td><code>grep -c '$$$$'</code> (records)</td><td class="num">11.4 s</td></tr>
+        <tr class="win"><td>iBabel (lines and records together)</td><td class="num">0.2 s</td></tr>
+        <tr><td>Listing SD fields: previous version</td><td class="num">390 s</td></tr>
+        <tr class="win"><td>Listing SD fields: iBabel 6</td><td class="num">2.3 s</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="gallery">
+    <figure>
+      <img src="images/tools-energy.png" width="1150" height="820" alt="The Tools tab with the Energy tool selected, showing a table of MMFF94 energies for 559 molecules">
+      <figcaption>MMFF94 energies for 559 molecules from the Energy tool. The sidebar lists every tool.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="viewer">
+  <div class="text">
+    <h2><span class="kicker">Viewer</span>Browse, filter and edit molecules</h2>
+    <p>Open one or more structure files and browse their records in a table. iBabel indexes SD and SMILES files itself, so moving between records is instant even in large files.</p>
+    <ul class="features">
+      <li><strong>Record count</strong> (“Showing 73 of 559 records”) that updates after every filter or removal.</li>
+      <li><strong>2D or 3D display.</strong> 2D drawings can highlight SMARTS matches and hide hydrogens. The 3D view (stick, sphere, line or cartoon) generates coordinates when a record has none.</li>
+      <li><strong>Filter</strong> by SMARTS (matching or not matching), by property (for example <code>MW&lt;350 logP&lt;3</code>), or by name.</li>
+      <li><strong>Edit in Ketcher.</strong> Double-click a record to edit it. Applied edits replace the structure in the list (marked ✎) and can be reverted, and filters and export use the edited structures.</li>
+      <li><strong>Export</strong> selected or shown records to any format. SD data fields are kept, even for edited records. Your original files are never changed.</li>
+      <li><strong>Names from PubChem:</strong> turn a text file of compound names into a SMILES file and open it.</li>
+    </ul>
+  </div>
+  <div class="gallery two">
+    <figure>
+      <img src="images/viewer-filter.png" width="1150" height="820" alt="The Viewer tab filtered by a SMARTS pattern, showing 73 of 559 records with the match highlighted in red">
+      <figcaption>A SMARTS filter leaves 73 of 559 records. The matching atoms are highlighted in the drawing.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/viewer-3d.png" width="1150" height="820" alt="The Viewer tab showing a record in the interactive 3D viewer">
+      <figcaption>The interactive 3D view: rotate and zoom with the mouse.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="seeker">
+  <div class="text">
+    <h2><span class="kicker">Seeker</span>Online look-ups</h2>
+    <p>Look compounds up in the main public resources and bring the structures back into iBabel.</p>
+    <ul class="features">
+      <li><strong>PubChem:</strong> by name, SMILES, InChIKey or CID. Shows identifiers, formula, MW, XLogP and TPSA.</li>
+      <li><strong>CIR</strong> (NCI/CADD Chemical Identifier Resolver): names, CAS numbers, SMILES, standard InChI and InChIKey, and 3D structures.</li>
+      <li><strong>ChEMBL:</strong> search by name, InChIKey, ChEMBL ID, similarity or substructure. Shows drug-like properties and bioactivities sorted by pChEMBL.</li>
+      <li><strong>UniChem:</strong> every database that holds a compound, with links (SMILES and names are converted to an InChIKey first).</li>
+      <li><strong>Protein Data Bank:</strong> keyword, PDB ID or ligand-structure search via the RCSB Search API, entry details, structure images, an in-app 3D cartoon view, and PDB/mmCIF download.</li>
+    </ul>
+  </div>
+  <div class="gallery">
+    <figure>
+      <img src="images/seeker-chembl.png" width="1150" height="820" alt="Seeker ChEMBL search by InChIKey showing the molecule, its bioactivities and properties">
+      <figcaption>ChEMBL: an InChIKey look-up returns CHEMBL577193 with its bioactivities (MAPK1, Aurora kinase A, CDK2…) and properties.</figcaption>
+    </figure>
+  </div>
+  <div class="gallery two">
+    <figure>
+      <img src="images/seeker-pdb.png" width="1150" height="820" alt="Seeker PDB search for 1OB4 showing entry details and a 3D cartoon view">
+      <figcaption>PDB: entry 1OB4 with its details and the in-app 3D view.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/seeker-unichem.png" width="1150" height="820" alt="Seeker UniChem results for aspirin listing source databases and compound identifiers">
+      <figcaption>UniChem: the databases containing aspirin, each linked to its compound page.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="new">
+  <div class="text">
+    <h2><span class="kicker">Version 6.0</span>What’s new</h2>
+    <ul class="features">
+      <li>Rebuilt for current macOS (13 Ventura or later) with a modern SwiftUI interface in a resizable window.</li>
+      <li>Updated for Open Babel 3.2.1: new formats, current options, and tools rebuilt on today’s <code>obabel</code> operations.</li>
+      <li>Open Babel runs in the background with progress and Cancel, so the window never freezes, and errors are reported instead of failing silently.</li>
+      <li>The Ketcher editor replaces JSME, and drawn structures pass straight into searches and back.</li>
+      <li>New: fingerprint choice, similarity column, names-only search, Viewer record count and editing, ChEMBL, the UniChem and RCSB APIs, and much faster file utilities.</li>
+    </ul>
+    <h3>Known Open Babel issues</h3>
+    <p class="muted">These are in Open Babel 3.2.1 itself, not iBabel. iBabel works around or reports them.</p>
+    <ul class="features">
+      <li>The genetic-algorithm conformer search crashes in 3.2.1. iBabel defaults to the force-field methods, which work.</li>
+      <li>Open Babel stops reading a SMILES file at the first blank line. The Viewer works around this, but conversions of such files stop early.</li>
+      <li>Gasteiger partial charges with SD output can drop some charged salts, so check the “molecules converted” count.</li>
+    </ul>
+  </div>
+</section>
+
+<footer>
+  <div class="text">
+    <p>iBabel © 2020–2026 macinchem.</p>
+    <p>Built on <a href="https://openbabel.org">Open Babel</a> (GPL-2.0), <a href="https://github.com/epam/ketcher">Ketcher</a> (Apache-2.0) and <a href="https://3dmol.org">3Dmol.js</a> (BSD-3-Clause). Data from PubChem, the NCI/CADD Chemical Identifier Resolver, ChEMBL and UniChem (EMBL-EBI), and the RCSB Protein Data Bank.</p>
+  </div>
+</footer>
+
+</body>
+</html>

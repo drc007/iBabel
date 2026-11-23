@@ -66,6 +66,7 @@ struct SettingsView: View {
             Text(model.message).font(.caption).foregroundStyle(.secondary)
             Text("Install with `conda install -c conda-forge openbabel` or `brew install open-babel`. Type `which obabel` in Terminal to find the path.")
                 .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
                 Button("Done") { Task { await model.check(); close() } }.keyboardShortcut(.defaultAction)
@@ -81,7 +82,7 @@ struct SettingsView: View {
 final class PrefsViewController: NSViewController {
     override func loadView() {
         let hosting = NSHostingView(rootView: SettingsView(close: { [weak self] in self?.view.window?.close() }))
-        hosting.frame = NSRect(x: 0, y: 0, width: 560, height: 240)
+        hosting.frame = NSRect(x: 0, y: 0, width: 560, height: 280)
         view = hosting
     }
 }

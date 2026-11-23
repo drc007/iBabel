@@ -203,6 +203,27 @@ struct ConvertView: View {
         }
         .padding()
         .task { await model.load() }
+        #if DEBUG
+        .task {
+            // IBABEL_CONVERT="<input>|<output format>|<pane>" fills the form and converts (screenshots).
+            let parts = (ProcessInfo.processInfo.environment["IBABEL_CONVERT"] ?? "").components(separatedBy: "|")
+            guard parts.count >= 2 else { return }
+            model.options.inputPath = parts[0]
+            model.options.outputPath = URL(fileURLWithPath: parts[0]).deletingPathExtension().path + "_clean.smi"
+            model.options.outputFormat = parts[1]
+            model.options.removeSalts = true
+            model.options.gen2D = true
+            model.options.hydrogens = .deletePolar
+            model.options.addDescriptors = "MW logP TPSA"
+            model.options.addOutIndex = true
+            model.options.neutralize = true
+            if parts.count > 2, let p = Int(parts[2]) { pane = p }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            await model.inputFormatChanged()
+            await model.outputFormatChanged()
+            model.convert()
+        }
+        #endif
     }
 
     // MARK: Files

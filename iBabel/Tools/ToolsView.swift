@@ -197,18 +197,7 @@ struct ToolsView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $model.selected) {
-                Section("Open Babel operations") {
-                    ForEach(ToolKind.obabelOps) { Label($0.rawValue, systemImage: $0.symbol).tag($0) }
-                }
-                Section("Open Babel programs") {
-                    ForEach(ToolKind.programs) { Label($0.rawValue, systemImage: $0.symbol).tag($0) }
-                }
-                Section("Utilities") {
-                    Label(ToolKind.fileUtilities.rawValue, systemImage: ToolKind.fileUtilities.symbol)
-                        .tag(ToolKind.fileUtilities)
-                }
-            }
+            sidebar
             .navigationSplitViewColumnWidth(min: 220, ideal: 260)
         } detail: {
             if let kind = model.selected {
@@ -220,6 +209,58 @@ struct ToolsView: View {
         }
         .onChange(of: model.selected) { _ in model.clearResults(); model.settings.outputPath = "" }
         .task { await model.load() }
+        #if DEBUG
+        .task {
+            // IBABEL_TOOLS="<tool name>|<input>" selects a tool and runs it (screenshots).
+            let parts = (ProcessInfo.processInfo.environment["IBABEL_TOOLS"] ?? "").components(separatedBy: "|")
+            guard parts.count == 2, let kind = ToolKind.allCases.first(where: { $0.rawValue.hasPrefix(parts[0]) }) else { return }
+            model.selected = kind
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            model.settings.inputPath = parts[1]
+            model.settings.forcefield = "MMFF94"
+            model.inputChosen(URL(fileURLWithPath: parts[1]))
+            model.run()
+        }
+        #endif
+    }
+}
+
+extension ToolsView {
+    /// True in DEBUG screenshot runs, where the system's sidebar selection can't be captured.
+    private var drawsOwnSelection: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["IBABEL_SNAPSHOT_DIR"] != nil
+        #else
+        return false
+        #endif
+    }
+
+    @ViewBuilder fileprivate var sidebar: some View {
+        if drawsOwnSelection {
+            List { sidebarSections }
+        } else {
+            List(selection: $model.selected) { sidebarSections }
+        }
+    }
+
+    @ViewBuilder private var sidebarSections: some View {
+        Section("Open Babel operations") { ForEach(ToolKind.obabelOps) { row($0) } }
+        Section("Open Babel programs") { ForEach(ToolKind.programs) { row($0) } }
+        Section("Utilities") { row(.fileUtilities) }
+    }
+
+    @ViewBuilder private func row(_ kind: ToolKind) -> some View {
+        if drawsOwnSelection {
+            let selected = model.selected == kind
+            Label(kind.rawValue, systemImage: kind.symbol)
+                .foregroundStyle(selected ? Color.white : Color.primary)
+                .padding(.vertical, 3).padding(.horizontal, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 5).fill(selected ? Color.accentColor : Color.clear))
+                .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+        } else {
+            Label(kind.rawValue, systemImage: kind.symbol).tag(kind)
+        }
     }
 }
 
