@@ -416,8 +416,9 @@ struct SearchView: View {
                         TableColumn("Title", value: \.title).width(min: 80, ideal: 140)
                         TableColumn("Similarity", value: \.similaritySort) { Text($0.similarityText).monospacedDigit() }
                             .width(min: 60, ideal: 80, max: 100)
-                        TableColumn("SMILES", value: \.smiles)
+                        TableColumn("SMILES", value: \.smiles) { SmilesCell(smiles: $0.smiles) }.width(min: 300, ideal: 700)
                     }
+                    .horizontalScrollBar()
                     .onChange(of: model.selectedHit) { _ in model.showSelected() }
                     .contextMenu(forSelectionType: SearchHit.ID.self) { ids in
                         Button("Edit in Ketcher") { model.editHitInKetcher(ids.first) }

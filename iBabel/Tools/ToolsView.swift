@@ -463,8 +463,9 @@ struct ToolDetail: View {
                 TableColumn("MR") { Text($0.values["MR"] ?? "") }.width(60)
                 TableColumn("Rotors") { Text($0.values["num_rotors"] ?? "") }.width(50)
                 TableColumn("Rings") { Text($0.values["num_rings"] ?? "") }.width(50)
-                TableColumn("SMILES") { Text($0.values["canonical_SMILES"] ?? "").textSelection(.enabled) }
+                TableColumn("SMILES") { SmilesCell(smiles: $0.values["canonical_SMILES"] ?? "") }.width(min: 300, ideal: 700)
             }
+            .horizontalScrollBar()
         } else if kind == .energy && !model.energyRows.isEmpty {
             Table(model.energyRows) {
                 TableColumn("#") { Text("\($0.id + 1)") }.width(36)
@@ -472,8 +473,9 @@ struct ToolDetail: View {
                 TableColumn("Energy (\(model.settings.forcefield))") {
                     Text($0.energy.map { String(format: "%.4f", $0) } ?? "–").monospacedDigit()
                 }.width(130)
-                TableColumn("SMILES", value: \.smiles)
+                TableColumn("SMILES") { SmilesCell(smiles: $0.smiles) }.width(min: 300, ideal: 700)
             }
+            .horizontalScrollBar()
         } else if kind == .spectrophore && !model.distanceRows.isEmpty {
             Table(model.distanceRows) {
                 TableColumn("Rank") { Text("\($0.id + 1)") }.width(44)

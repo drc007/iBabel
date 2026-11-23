@@ -380,8 +380,9 @@ struct SeekerView: View {
                 TableColumn("Sim.") { Text($0.similarity.map { String($0.prefix(5)) } ?? "") }.width(50)
                 TableColumn("MW") { Text($0.molecule_properties?.full_mwt ?? "") }.width(70)
                 TableColumn("Phase", value: \.phase).width(44)
-                TableColumn("SMILES", value: \.smiles)
+                TableColumn("SMILES") { SmilesCell(smiles: $0.smiles) }.width(min: 300, ideal: 700)
             }
+            .horizontalScrollBar()
             .frame(minHeight: 160)
             .onChange(of: model.chemblSelection) { _ in model.showChEMBLSelection() }
             if !model.chemblActivities.isEmpty {

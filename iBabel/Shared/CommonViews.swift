@@ -172,3 +172,80 @@ class SwiftUITabController: NSViewController {
         view = hosting
     }
 }
+
+// MARK: - Table horizontal scrolling
+
+/// Finds the NSTableView behind a SwiftUI `Table` and gives it an always-visible horizontal
+/// scroll bar; columns keep their widths instead of being squeezed to fit the pane.
+private struct TableScrollConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { ProbeView() }
+    func updateNSView(_ nsView: NSView, context: Context) { (nsView as? ProbeView)?.configureSoon() }
+
+    final class ProbeView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            configureSoon()
+        }
+
+        func configureSoon() {
+            DispatchQueue.main.async { [weak self] in self?.configure() }
+        }
+
+        private func configure() {
+            // The probe sits in a background next to the table; search upwards for it.
+            var ancestor: NSView? = superview
+            for _ in 0..<6 {
+                guard let current = ancestor else { return }
+                if let table = Self.findTable(in: current), let scroll = table.enclosingScrollView {
+                    table.columnAutoresizingStyle = .noColumnAutoresizing
+                    scroll.hasHorizontalScroller = true
+                    scroll.autohidesScrollers = false
+                    scroll.scrollerStyle = .legacy
+                    #if DEBUG
+                    let docWidth = scroll.documentView?.frame.width ?? 0
+                    NSLog("[TableScroll] columns=%@ contentWidth=%.0f visibleWidth=%.0f horizontalScroller=%@",
+                          table.tableColumns.map(\.title).joined(separator: ","), docWidth,
+                          scroll.contentView.bounds.width, scroll.horizontalScroller?.isHidden == false ? "visible" : "hidden")
+                    NSLog("[TableScroll] scrollFrame=%@ scrollerFrame=%@", NSStringFromRect(scroll.frame),
+                          NSStringFromRect(scroll.horizontalScroller?.frame ?? .zero))
+                    if ProcessInfo.processInfo.environment["IBABEL_SCROLL_RIGHT"] == "1" {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                            let smilesX = table.tableColumns.firstIndex { $0.title == "SMILES" }.map { table.rect(ofColumn: $0).minX } ?? 0
+                            let x = min(max(0, smilesX - 20), max(0, docWidth - scroll.contentView.bounds.width))
+                            scroll.contentView.scroll(to: NSPoint(x: x, y: scroll.contentView.bounds.origin.y))
+                            scroll.reflectScrolledClipView(scroll.contentView)
+                        }
+                    }
+                    #endif
+                    return
+                }
+                ancestor = current.superview
+            }
+        }
+
+        static func findTable(in view: NSView) -> NSTableView? {
+            if let t = view as? NSTableView { return t }
+            for sub in view.subviews { if let t = findTable(in: sub) { return t } }
+            return nil
+        }
+    }
+}
+
+extension View {
+    /// Shows a horizontal scroll bar on a `Table` so wide columns (e.g. SMILES) can be scrolled into view.
+    func horizontalScrollBar() -> some View {
+        background(TableScrollConfigurator().frame(width: 0, height: 0))
+    }
+}
+
+/// A selectable SMILES cell whose tooltip shows the whole string.
+struct SmilesCell: View {
+    let smiles: String
+    var body: some View {
+        Text(smiles)
+            .font(.system(.body, design: .monospaced))
+            .lineLimit(1)
+            .textSelection(.enabled)
+            .help(smiles)
+    }
+}

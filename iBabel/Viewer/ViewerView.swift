@@ -452,9 +452,10 @@ struct ViewerView: View {
                 }.width(18)
                 TableColumn("#", value: \.fileIndex) { Text("\($0.fileIndex)").monospacedDigit() }.width(min: 40, ideal: 60)
                 TableColumn("Name", value: \.name)
-                TableColumn("SMILES", value: \.smiles)
+                TableColumn("SMILES", value: \.smiles) { SmilesCell(smiles: $0.smiles) }.width(min: 300, ideal: 700)
                 TableColumn("File", value: \.source.lastPathComponent).width(min: 60, ideal: 120)
             }
+            .horizontalScrollBar()
             .onChange(of: model.selection) { _ in model.refreshDisplay() }
             .contextMenu(forSelectionType: MoleculeRecord.ID.self) { ids in
                 Button("Edit in Ketcher") { model.edit(ids.first) }.disabled(ids.count != 1)
