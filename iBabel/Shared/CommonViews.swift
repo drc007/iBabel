@@ -42,15 +42,24 @@ class TaskViewModel: ObservableObject {
 
     /// Runs obabel (or a sibling tool), logging the command line and any messages.
     @discardableResult
+    /// With `tolerateFailure`, a non-zero exit that still produced output is logged as a warning
+    /// (some Open Babel programs exit non-zero when only part of the input could be processed).
     func runLogged(_ args: [String], tool: String = "obabel", stdoutFile: URL? = nil,
-                   stdin: Data? = nil) async throws -> ProcessResult {
+                   stdin: Data? = nil, tolerateFailure: Bool = false) async throws -> ProcessResult {
         appendLog("$ " + OpenBabel.commandLine(args, tool: tool) + (stdoutFile.map { " > " + ShellQuoting.quote($0.path) } ?? ""))
         let result = try await OpenBabel.run(args, tool: tool, stdin: stdin, stdoutFile: stdoutFile)
         try Task.checkCancellation()
         let messages = result.errorOutput.trimmingCharacters(in: .whitespacesAndNewlines)
         if !messages.isEmpty { appendLog(messages) }
+        if result.crashed { throw ProcessRunnerError.crashed(command: tool, signal: result.status) }
         if !result.succeeded {
-            throw ProcessRunnerError.failed(command: tool, status: result.status, stderr: "")
+            let produced = !result.stdout.isEmpty ||
+                (stdoutFile.flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize } ?? 0) > 0
+            if tolerateFailure && produced {
+                appendLog("Warning: \(tool) exited with status \(result.status); the output may be incomplete.")
+            } else {
+                throw ProcessRunnerError.failed(command: tool, status: result.status, stderr: "")
+            }
         }
         return result
     }

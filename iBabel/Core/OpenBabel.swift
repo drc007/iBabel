@@ -69,6 +69,7 @@ enum OpenBabel {
     static func runChecked(_ arguments: [String], tool: String = "obabel",
                            stdin: Data? = nil, stdoutFile: URL? = nil) async throws -> ProcessResult {
         let result = try await run(arguments, tool: tool, stdin: stdin, stdoutFile: stdoutFile)
+        if result.crashed { throw ProcessRunnerError.crashed(command: tool, signal: result.status) }
         guard result.succeeded else {
             throw ProcessRunnerError.failed(command: tool, status: result.status, stderr: result.errorOutput)
         }

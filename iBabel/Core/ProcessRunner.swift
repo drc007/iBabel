@@ -12,8 +12,10 @@ struct ProcessResult: Sendable {
     let status: Int32
     let stdout: Data
     let stderr: Data
+    /// True when the program was killed by a signal (crashed) rather than exiting.
+    var crashed = false
 
-    var succeeded: Bool { status == 0 }
+    var succeeded: Bool { status == 0 && !crashed }
     var output: String { String(decoding: stdout, as: UTF8.self) }
     var errorOutput: String { String(decoding: stderr, as: UTF8.self) }
 }
@@ -21,6 +23,7 @@ struct ProcessResult: Sendable {
 enum ProcessRunnerError: LocalizedError {
     case executableNotFound(String)
     case failed(command: String, status: Int32, stderr: String)
+    case crashed(command: String, signal: Int32)
 
     var errorDescription: String? {
         switch self {
@@ -29,6 +32,8 @@ enum ProcessRunnerError: LocalizedError {
         case .failed(let command, let status, let stderr):
             let detail = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             return "\(command) failed (exit status \(status))" + (detail.isEmpty ? "" : ":\n\(detail)")
+        case .crashed(let command, let signal):
+            return "\(command) crashed (signal \(signal)). This is a bug in that Open Babel program; try another input or Open Babel version."
         }
     }
 }
@@ -101,7 +106,8 @@ enum ProcessRunner {
                         try? outHandle?.close()
                         continuation.resume(returning: ProcessResult(status: proc.terminationStatus,
                                                                      stdout: buffers.out,
-                                                                     stderr: buffers.err))
+                                                                     stderr: buffers.err,
+                                                                     crashed: proc.terminationReason == .uncaughtSignal))
                     }
                 }
 
