@@ -168,6 +168,55 @@ final class ObabelIntegrationTests: XCTestCase {
     }
 }
 
+final class SearchTests: XCTestCase {
+
+    func testArguments() throws {
+        var o = SearchOptions()
+        o.query = "c1ccccc1O"
+        XCTAssertEqual(try o.arguments(database: "/d/set.sdf", outputPath: nil), ["/d/set.sdf", "-osmi", "-s", "c1ccccc1O"])
+        o.namesOnly = true
+        XCTAssertEqual(try o.arguments(database: "/d/set.sdf", outputPath: nil), ["/d/set.sdf", "-otxt", "-s", "c1ccccc1O"])
+        o.kind = .similarityThreshold
+        XCTAssertThrowsError(try o.arguments(database: "/d/set.sdf", outputPath: nil))
+        XCTAssertEqual(try o.arguments(database: "/d/set.fs", outputPath: "/d/hits.txt"),
+                       ["/d/set.fs", "-otxt", "-O", "/d/hits.txt", "-s", "c1ccccc1O", "-at0.7", "-aa"])
+        o.fingerprint = "MACCS"; o.databasePath = "/d/set.sdf"
+        XCTAssertEqual(try o.indexArguments(indexPath: "/d/set.MACCS.fs"),
+                       ["/d/set.sdf", "-ofs", "-O", "/d/set.MACCS.fs", "-xfMACCS"])
+    }
+
+    func testIndexedSimilarityWithChosenFingerprint() async throws {
+        try XCTSkipUnless(OpenBabel.isConfigured, "obabel not installed")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ibabel-search-test", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let db = dir.appendingPathComponent("set.smi")
+        try "c1ccccc1O phenol\nc1ccccc1N aniline\nCCO ethanol\nc1ccccc1Cl chlorobenzene\nCC(=O)Oc1ccccc1C(=O)O aspirin\n"
+            .write(to: db, atomically: true, encoding: .utf8)
+        var o = SearchOptions()
+        o.databasePath = db.path
+        o.fingerprint = "MACCS"
+        let idx = FastSearchIndex.defaultIndexURL(for: db, fingerprint: "MACCS")
+        try await OpenBabel.runChecked(try o.indexArguments(indexPath: idx.path))
+        XCTAssertEqual(FastSearchIndex.fingerprint(of: idx), "MACCS")
+
+        o.query = "c1ccccc1O"
+        o.kind = .similarityTop
+        o.topN = "2"
+        o.namesOnly = true
+        o.addTanimotoToTitle = false
+        let r = try await OpenBabel.runChecked(try o.arguments(database: idx.path, outputPath: nil))
+        let names = r.output.split(separator: "\n").map(String.init)
+        XCTAssertEqual(names.count, 2)
+        XCTAssertEqual(names.first, "phenol")
+
+        o.kind = .substructure
+        o.namesOnly = false
+        let sub = try await OpenBabel.runChecked(try o.arguments(database: db.path, outputPath: nil))
+        let hits = SearchViewModel.parseSmiles(sub.output)
+        XCTAssertEqual(hits.map(\.title), ["phenol", "aspirin"])
+    }
+}
+
 extension Array where Element: Equatable {
     func containsSequence(_ seq: [Element]) -> Bool {
         guard !seq.isEmpty, seq.count <= count else { return seq.isEmpty }

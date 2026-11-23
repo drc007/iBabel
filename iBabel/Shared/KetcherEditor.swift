@@ -20,6 +20,20 @@ final class KetcherController: ObservableObject {
 
     fileprivate func editorDidInitialise() {
         isReady = true
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["IBABEL_TEST_KETCHER"] == "1" {
+            Task {
+                do {
+                    try await setMolecule("CC(=O)Oc1ccccc1C(=O)O")
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    let smi = try await smiles()
+                    let sma = try await smarts()
+                    let mol = try await molfile()
+                    NSLog("[KetcherTest] smiles=%@ smarts=%@ molfileLines=%d", smi, sma, mol.components(separatedBy: "\n").count)
+                } catch { NSLog("[KetcherTest] error %@", String(describing: error)) }
+            }
+        }
+        #endif
         if let pending = pendingMolecule {
             pendingMolecule = nil
             Task { try? await setMolecule(pending) }
@@ -62,6 +76,14 @@ struct KetcherEditorView: NSViewRepresentable {
         config.setURLSchemeHandler(BundleSchemeHandler(), forURLScheme: BundleSchemeHandler.scheme)
         let content = WKUserContentController()
         content.add(context.coordinator, name: "ketcherReady")
+        #if DEBUG
+        content.add(context.coordinator, name: "jsLog")
+        content.addUserScript(WKUserScript(source: """
+            window.addEventListener('error', function (e) { window.webkit.messageHandlers.jsLog.postMessage('error: ' + e.message + ' @ ' + e.filename + ':' + e.lineno); });
+            window.addEventListener('unhandledrejection', function (e) { window.webkit.messageHandlers.jsLog.postMessage('rejection: ' + e.reason); });
+            setInterval(function(){ window.webkit.messageHandlers.jsLog.postMessage('poll ketcher=' + (typeof window.ketcher)); }, 2000);
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        #endif
         // Ketcher posts {eventType: 'init'} once window.ketcher exists; poll as a fallback.
         let script = """
         (function () {
@@ -81,6 +103,9 @@ struct KetcherEditorView: NSViewRepresentable {
         config.userContentController = content
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.setValue(false, forKey: "drawsBackground")
+        #if DEBUG
+        if #available(macOS 13.3, *) { webView.isInspectable = true }
+        #endif
         controller.webView = webView
         webView.load(URLRequest(url: URL(string: "\(BundleSchemeHandler.scheme)://app/ketcher/index.html")!))
         return webView
@@ -94,6 +119,9 @@ struct KetcherEditorView: NSViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController,
                                    didReceive message: WKScriptMessage) {
+            #if DEBUG
+            if message.name == "jsLog" { NSLog("[Ketcher] %@", String(describing: message.body)); return }
+            #endif
             Task { @MainActor in
                 if !controller.isReady { controller.editorDidInitialise() }
             }
