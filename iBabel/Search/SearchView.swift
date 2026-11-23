@@ -168,6 +168,42 @@ final class SearchViewModel: TaskViewModel {
         }
     }
 
+    /// Loads a result into the Ketcher editor so it can be modified and used as a new query.
+    func editHitInKetcher(_ id: SearchHit.ID? = nil) {
+        guard let id = id ?? selectedHit, let hit = hits.first(where: { $0.id == id }) else { return }
+        Task {
+            do {
+                try await ketcher.setMolecule(hit.smiles)
+                status = "Loaded \(hit.title.isEmpty ? "result \(id + 1)" : hit.title) into the editor"
+            } catch { status = error.localizedDescription }
+        }
+    }
+
+    #if DEBUG
+    /// IBABEL_SEARCH="<file>|<query>" searches at launch, then sends result 2 to Ketcher
+    /// and logs what the editor holds (for snapshot checks).
+    func debugSearch() async {
+        let parts = (ProcessInfo.processInfo.environment["IBABEL_SEARCH"] ?? "").components(separatedBy: "|")
+        guard parts.count == 2 else { return }
+        options.databasePath = parts[0]
+        options.query = parts[1]
+        while !ketcher.isReady { try? await Task.sleep(nanoseconds: 200_000_000) }
+        search()
+        while isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
+        guard hits.count > 1 else { NSLog("[SearchTest] only %d hits", hits.count); return }
+        selectedHit = hits[1].id
+        editHitInKetcher()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let inEditor = (try? await ketcher.smiles()) ?? "?"
+        let canonical = { (s: String) async -> String in
+            (try? await OpenBabel.runChecked(["-:" + s, "-ocan"]).output
+                .split(separator: "\t").first.map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }) ?? ""
+        }
+        let same = await canonical(inEditor) == canonical(hits[1].smiles)
+        NSLog("[SearchTest] hits=%d selected=%@ editor=%@ sameMolecule=%@", hits.count, hits[1].smiles, inEditor, same ? "yes" : "no")
+    }
+    #endif
+
     func copyResults() {
         let text = options.namesOnly ? names.joined(separator: "\n")
             : hits.map { $0.smiles + "\t" + $0.title }.joined(separator: "\n")
@@ -193,6 +229,9 @@ struct SearchView: View {
             .frame(minWidth: 560)
         }
         .task { await model.load() }
+        #if DEBUG
+        .task { await model.debugSearch() }
+        #endif
     }
 
     private var editorColumn: some View {
@@ -295,6 +334,11 @@ struct SearchView: View {
                     Text("\(model.options.namesOnly ? model.names.count : model.hits.count)")
                         .foregroundStyle(.secondary)
                     Spacer()
+                    if !model.options.namesOnly {
+                        Button("Edit in Ketcher") { model.editHitInKetcher() }
+                            .disabled(model.selectedHit == nil || !model.ketcher.isReady)
+                            .help("Copy the selected structure into the editor to modify it as a new query (or double-click a row)")
+                    }
                     Button("Copy") { model.copyResults() }
                         .disabled(model.hits.isEmpty && model.names.isEmpty)
                 }
@@ -307,6 +351,17 @@ struct SearchView: View {
                         TableColumn("SMILES", value: \.smiles)
                     }
                     .onChange(of: model.selectedHit) { _ in model.showSelected() }
+                    .contextMenu(forSelectionType: SearchHit.ID.self) { ids in
+                        Button("Edit in Ketcher") { model.editHitInKetcher(ids.first) }
+                            .disabled(ids.isEmpty || !model.ketcher.isReady)
+                        Button("Copy SMILES") {
+                            let text = model.hits.filter { ids.contains($0.id) }.map(\.smiles).joined(separator: "\n")
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(text, forType: .string)
+                        }
+                    } primaryAction: { ids in
+                        model.editHitInKetcher(ids.first)
+                    }
                 }
             }
             .frame(minWidth: 300)
