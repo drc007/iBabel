@@ -3,7 +3,7 @@
 //  iBabel
 //
 //  The Search tab: substructure, exact and similarity searching with a choice of
-//  fingerprint, fastsearch indexes, a names-only mode, and the Ketcher editor for queries.
+//  fingerprint, fastsearch indexes, a names-only mode, browsing the file, and a Ketcher sheet for queries.
 //
 
 import SwiftUI
@@ -34,10 +34,14 @@ final class SearchViewModel: TaskViewModel {
     @Published var selectedHit: SearchHit.ID?
     @Published var depictionHTML = MoleculeHTML.message("Select a result to see its structure")
     @Published var indexInfo = ""
+    @Published var showEditor = false
+    @Published var resultsAreNames = false          // the table shows names-only results
+    @Published var browsing = false                 // the table shows the whole file, not hits
     let ketcher = KetcherController()
     private var forward: AnyCancellable?
 
     nonisolated static let previewLimit = 2000
+    nonisolated static let browseLimit = 100_000
 
     override init() {
         super.init()
@@ -53,6 +57,7 @@ final class SearchViewModel: TaskViewModel {
 
     // MARK: Editor bridge
 
+    /// Copies the drawing into the query field and closes the editor.
     func useDrawn(asSmarts: Bool) {
         Task {
             do {
@@ -60,14 +65,19 @@ final class SearchViewModel: TaskViewModel {
                 let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed.isEmpty { status = "The editor is empty."; return }
                 options.query = trimmed
+                showEditor = false
+                status = "Query set from the drawing (\(asSmarts ? "SMARTS" : "SMILES"))"
             } catch { status = error.localizedDescription }
         }
     }
 
-    func loadQueryIntoEditor() {
+    /// Opens the editor with the current query (a SMILES/SMARTS string, not a file path).
+    func editQuery() {
         let q = options.query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return }
-        Task { try? await ketcher.setMolecule(q) }
+        showEditor = true
+        if !q.isEmpty && !FileManager.default.fileExists(atPath: q) {
+            Task { try? await ketcher.setMolecule(q) }
+        }
     }
 
     // MARK: Index
@@ -114,6 +124,8 @@ final class SearchViewModel: TaskViewModel {
     func search() {
         guard Alerts.requireObabel() else { return }
         hits = []; names = []; selectedHit = nil
+        browsing = false
+        resultsAreNames = options.namesOnly
         let opts = options
         let out = outputPath.trimmingCharacters(in: .whitespaces)
         perform("Searching") {
@@ -176,10 +188,53 @@ final class SearchViewModel: TaskViewModel {
         }
     }
 
+    // MARK: Browse
+
+    /// Loads the file to be searched into the results table so it can be looked through first.
+    /// SMILES files are read directly; other formats are converted to SMILES by obabel.
+    func browseFile() {
+        guard Alerts.requireObabel() else { return }
+        let path = options.databasePath
+        guard !path.isEmpty, !options.databaseIsIndex else { return }
+        let url = URL(fileURLWithPath: path)
+        let format = options.databaseFormat
+        hits = []; names = []; selectedHit = nil
+        browsing = true; resultsAreNames = false; lastSearchWasSimilarity = false
+        perform("Reading \(url.lastPathComponent)") {
+            let limit = Self.browseLimit
+            let index = RecordIndex(url: url, format: format)
+            var total: Int?
+            if index.kind == .lines {
+                let records = try await index.load(firstID: 0)
+                total = records.count
+                self.hits = records.prefix(limit).enumerated().map { i, r in
+                    SearchHit(id: i, smiles: r.smiles, title: r.name, similarity: nil)
+                }
+            } else {
+                if index.kind == .sdf {
+                    total = try await Task.detached { try FileScanner.count(url).records }.value
+                }
+                var args: [String] = []
+                if !format.isEmpty { args.append("-i" + format) }
+                args += [path, "-osmi", "-l", "\(limit)"]
+                let result = try await self.runLogged(args)
+                self.hits = Self.parseSmiles(result.output, limit: limit)
+                if total == nil { total = OpenBabel.convertedCount(in: result.errorOutput) }
+            }
+            self.sortOrder = [KeyPathComparator(\SearchHit.rank)]
+            let shown = self.hits.count
+            if let total, total > shown {
+                self.status = "\(total) records in \(url.lastPathComponent) (showing the first \(shown))"
+            } else {
+                self.status = "\(shown) records in \(url.lastPathComponent)"
+            }
+        }
+    }
+
     /// Parses "SMILES<TAB>title" lines. For similarity searches run with -aa, obabel appends the
     /// Tanimoto coefficient to the title; it is split off into `similarity`.
-    nonisolated static func parseSmiles(_ text: String, similarity: Bool = false) -> [SearchHit] {
-        text.split(separator: "\n").prefix(previewLimit).enumerated().map { i, line in
+    nonisolated static func parseSmiles(_ text: String, similarity: Bool = false, limit: Int = previewLimit) -> [SearchHit] {
+        text.split(separator: "\n").prefix(limit).enumerated().map { i, line in
             let parts = line.split(separator: "\t", maxSplits: 1)
             let smiles = String(parts.first ?? "")
             let rawTitle = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespaces) : ""
@@ -226,6 +281,7 @@ final class SearchViewModel: TaskViewModel {
     /// Loads a result into the Ketcher editor so it can be modified and used as a new query.
     func editHitInKetcher(_ id: SearchHit.ID? = nil) {
         guard let id = id ?? selectedHit, let hit = hits.first(where: { $0.id == id }) else { return }
+        showEditor = true
         Task {
             do {
                 try await ketcher.setMolecule(hit.smiles)
@@ -242,15 +298,22 @@ final class SearchViewModel: TaskViewModel {
         guard parts.count >= 2 else { return }
         options.databasePath = parts[0]
         options.query = parts[1]
+        if parts.count > 2, parts[2] == "browse" {
+            browseFile()
+            while isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
+            if hits.count > 2 { selectedHit = hits[2].id }
+            NSLog("[SearchTest] browse hits=%d status=%@", hits.count, status)
+            return
+        }
         if parts.count > 2, let n = Int(parts[2].replacingOccurrences(of: "top", with: "")) {
             options.kind = .similarityTop; options.topN = "\(n)"
         }
-        while !ketcher.isReady { try? await Task.sleep(nanoseconds: 200_000_000) }
         search()
         while isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
         guard hits.count > 1 else { NSLog("[SearchTest] only %d hits", hits.count); return }
         selectedHit = hits[1].id
         editHitInKetcher()
+        while !ketcher.isReady { try? await Task.sleep(nanoseconds: 200_000_000) }
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         let inEditor = (try? await ketcher.smiles()) ?? "?"
         let canonical = { (s: String) async -> String in
@@ -259,13 +322,14 @@ final class SearchViewModel: TaskViewModel {
         }
         let same = await canonical(inEditor) == canonical(hits[1].smiles)
         NSLog("[SearchTest] hits=%d selected=%@ editor=%@ sameMolecule=%@", hits.count, hits[1].smiles, inEditor, same ? "yes" : "no")
+        showEditor = false      // a sheet left open would stop the snapshot run from quitting
     }
     #endif
 
     func copyResults() {
-        let rows = options.namesOnly ? sortedNames : sortedHits
+        let rows = resultsAreNames ? sortedNames : sortedHits
         let text = rows.map { hit in
-            ([options.namesOnly ? nil : hit.smiles, hit.title, lastSearchWasSimilarity ? hit.similarityText : nil]
+            ([resultsAreNames ? nil : hit.smiles, hit.title, lastSearchWasSimilarity ? hit.similarityText : nil]
                 .compactMap { $0 }).joined(separator: "\t")
         }.joined(separator: "\n")
         NSPasteboard.general.clearContents()
@@ -278,42 +342,39 @@ struct SearchView: View {
     @StateObject private var model = SearchViewModel()
 
     var body: some View {
-        HSplitView {
-            editorColumn.frame(minWidth: 380, idealWidth: 460)
-            VStack(alignment: .leading, spacing: 10) {
-                searchForm
-                RunBar(model: model, title: "Search") { model.search() }
-                resultsArea
-                LogView(text: model.log).frame(minHeight: 70, idealHeight: 90)
-            }
-            .padding()
-            .frame(minWidth: 560)
+        VStack(alignment: .leading, spacing: 10) {
+            searchForm
+            RunBar(model: model, title: "Search") { model.search() }
+            resultsArea
+            LogView(text: model.log).frame(minHeight: 44, idealHeight: 56, maxHeight: 80)
         }
+        .padding()
+        .frame(minWidth: 760)
+        .sheet(isPresented: $model.showEditor) { editorSheet }
         .task { await model.load() }
         #if DEBUG
         .task { await model.debugSearch() }
         #endif
     }
 
-    private var editorColumn: some View {
+    private var editorSheet: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Query structure").font(.headline)
             KetcherEditorView(controller: model.ketcher)
-                .frame(minHeight: 380)
+                .frame(minWidth: 760, minHeight: 520)
                 .border(Color(nsColor: .separatorColor))
-                .overlay {
-                    if !model.ketcher.isReady { ProgressView("Loading editor…") }
-                }
+                .overlay { if !model.ketcher.isReady { ProgressView("Loading editor…") } }
             HStack {
-                Button("Use drawn as SMILES") { model.useDrawn(asSmarts: false) }
-                Button("Use drawn as SMARTS") { model.useDrawn(asSmarts: true) }
+                Text("SMILES matches whole substructures; SMARTS allows query features such as [#6], ~ or [!O].")
+                    .font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("Edit query") { model.loadQueryIntoEditor() }
-                    .help("Load the query text into the editor")
+                Button("Cancel") { model.showEditor = false }.keyboardShortcut(.cancelAction)
+                Button("Use drawn as SMARTS") { model.useDrawn(asSmarts: true) }
+                    .disabled(!model.ketcher.isReady)
+                Button("Use drawn as SMILES") { model.useDrawn(asSmarts: false) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!model.ketcher.isReady)
             }
-            .disabled(!model.ketcher.isReady)
-            Text("SMILES matches whole substructures; SMARTS allows query features such as [#6], ~ or [!O].")
-                .font(.caption).foregroundStyle(.secondary)
         }
         .padding()
     }
@@ -325,12 +386,13 @@ struct SearchView: View {
                 TextField("SMILES, SMARTS or path to a query file", text: $model.options.query)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.body, design: .monospaced))
+                Button("Draw / edit query…") { model.editQuery() }
+                    .help("Open the Ketcher editor with the current query")
             }
-            FileField(label: "Search in", path: $model.options.databasePath) { _ in model.refreshIndexInfo() }
             HStack {
-                Text("").frame(width: 90)
+                FileField(label: "Search in", path: $model.options.databasePath) { _ in model.refreshIndexInfo() }
                 FormatPicker(label: "Format", code: $model.options.databaseFormat, input: true)
-                    .frame(maxWidth: 360)
+                    .frame(width: 300)
             }
             HStack {
                 Text("Search").frame(width: 90, alignment: .trailing)
@@ -344,10 +406,7 @@ struct SearchView: View {
                     TextField("20", text: $model.options.topN).frame(width: 60)
                 default: EmptyView()
                 }
-                Spacer()
-            }
-            HStack {
-                Text("Fingerprint").frame(width: 90, alignment: .trailing)
+                Text("Fingerprint").padding(.leading, 12)
                 Picker("", selection: $model.options.fingerprint) {
                     ForEach(model.fingerprints, id: \.id) { fp in
                         Text("\(fp.id) — \(fp.description)").tag(fp.id)
@@ -358,16 +417,7 @@ struct SearchView: View {
                 .onChange(of: model.options.fingerprint) { _ in model.refreshIndexInfo() }
                 Button("Build index") { model.buildIndexNow() }
                     .disabled(model.options.databasePath.isEmpty || model.options.databaseIsIndex || model.isRunning)
-            }
-            HStack {
-                Text("").frame(width: 90)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(model.indexInfo).font(.caption).foregroundStyle(.secondary)
-                    if model.options.fingerprint.hasPrefix("ECFP") && !model.options.kind.isSimilarity {
-                        Text("ECFP fingerprints are meant for similarity; substructure pre-screening works best with FP2.")
-                            .font(.caption).foregroundStyle(.orange)
-                    }
-                }
+                Spacer()
             }
             HStack {
                 Text("").frame(width: 90)
@@ -376,13 +426,21 @@ struct SearchView: View {
                     .disabled(!model.options.kind.isSimilarity)
                 Text("Max candidates")
                 TextField("4000", text: $model.options.maxCandidates).frame(width: 60)
-            }
-            FileField(label: "Save hits to", path: $model.outputPath, save: true)
-            if !model.options.namesOnly {
-                HStack {
-                    Text("").frame(width: 90)
-                    FormatPicker(label: "Format", code: $model.outputFormat, input: false).frame(maxWidth: 360)
+                Spacer()
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(model.indexInfo).foregroundStyle(.secondary)
+                    if model.options.fingerprint.hasPrefix("ECFP") && !model.options.kind.isSimilarity {
+                        Text("ECFP is meant for similarity; substructure pre-screening works best with FP2.")
+                            .foregroundStyle(.orange)
+                    }
                 }
+                .font(.caption).lineLimit(1).truncationMode(.middle)
+            }
+            HStack {
+                FileField(label: "Save hits to", path: $model.outputPath, save: true)
+                FormatPicker(label: "Format", code: $model.outputFormat, input: false)
+                    .frame(width: 300)
+                    .disabled(model.options.namesOnly)
             }
         }
     }
@@ -391,19 +449,24 @@ struct SearchView: View {
         HSplitView {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(model.options.namesOnly ? "Names" : "Results").font(.headline)
-                    Text("\(model.options.namesOnly ? model.names.count : model.hits.count)")
+                    Text(model.browsing ? "File contents" : model.resultsAreNames ? "Names" : "Results").font(.headline)
+                    Text("\(model.resultsAreNames ? model.names.count : model.hits.count)")
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if !model.options.namesOnly {
+                    Button("Browse file") { model.browseFile() }
+                        .disabled(model.options.databasePath.isEmpty || model.options.databaseIsIndex || model.isRunning)
+                        .help(model.options.databaseIsIndex
+                              ? "Choose the data file rather than its .fs index to browse it"
+                              : "Show every record of the file to be searched (up to \(SearchViewModel.browseLimit))")
+                    if !model.resultsAreNames {
                         Button("Edit in Ketcher") { model.editHitInKetcher() }
-                            .disabled(model.selectedHit == nil || !model.ketcher.isReady)
+                            .disabled(model.selectedHit == nil)
                             .help("Copy the selected structure into the editor to modify it as a new query (or double-click a row)")
                     }
                     Button("Copy") { model.copyResults() }
                         .disabled(model.hits.isEmpty && model.names.isEmpty)
                 }
-                if model.options.namesOnly {
+                if model.resultsAreNames {
                     Table(model.sortedNames, sortOrder: $model.sortOrder) {
                         TableColumn("#", value: \.rank) { Text("\($0.rank)").foregroundStyle(.secondary) }.width(40)
                         TableColumn("Name", value: \.title) { Text($0.title).textSelection(.enabled) }
@@ -422,7 +485,7 @@ struct SearchView: View {
                     .onChange(of: model.selectedHit) { _ in model.showSelected() }
                     .contextMenu(forSelectionType: SearchHit.ID.self) { ids in
                         Button("Edit in Ketcher") { model.editHitInKetcher(ids.first) }
-                            .disabled(ids.isEmpty || !model.ketcher.isReady)
+                            .disabled(ids.isEmpty)
                         Button("Copy SMILES") {
                             let text = model.hits.filter { ids.contains($0.id) }.map(\.smiles).joined(separator: "\n")
                             NSPasteboard.general.clearContents()
@@ -433,10 +496,10 @@ struct SearchView: View {
                     }
                 }
             }
-            .frame(minWidth: 300)
-            HTMLView(html: model.depictionHTML).frame(minWidth: 200, minHeight: 180)
+            .frame(minWidth: 420, idealWidth: 760, maxWidth: .infinity)
+            HTMLView(html: model.depictionHTML).frame(minWidth: 240, idealWidth: 300, maxWidth: 380, minHeight: 180)
         }
-        .frame(minHeight: 200)
+        .frame(minHeight: 260, maxHeight: .infinity)
     }
 }
 

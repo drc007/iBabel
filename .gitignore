@@ -5,3 +5,4 @@ build/
 *.xcuserstate
 iBabel.zip
 oldversions/
+dist/
