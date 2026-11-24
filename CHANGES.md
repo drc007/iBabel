@@ -13,7 +13,8 @@
   processing option groups; `--gen3d` speed; extra hydrogen modes; fixed options sticking
   after being unticked and output extensions in dotted folders; fast native Count and List fields.
 - **Search:** fingerprint choice, per-fingerprint fastsearch indexes, names-only results,
-  results table with depictions, Ketcher editor with a Swift bridge; fixed the similarity
+  results table with depictions, Ketcher editor with a Swift bridge (in a sheet that opens only
+  while drawing), Browse file to list the whole file before searching; fixed the similarity
   threshold never reaching obabel.
 - **Tools:** rebuilt on current obabel operations with correct flags; force fields listed
   from obabel; result tables (energies, properties, spectrophore ranking); 3D preview;

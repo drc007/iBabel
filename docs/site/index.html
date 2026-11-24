@@ -90,19 +90,24 @@ brew install open-babel</code></pre>
 <section id="search">
   <div class="text">
     <h2><span class="kicker">Search</span>Substructure and similarity searching</h2>
-    <p>Search a structure file by substructure, exact match or similarity. Type a SMILES or SMARTS query, or draw it in the built-in <a href="https://lifescience.opensource.epam.com/ketcher/">Ketcher</a> editor, which runs entirely on your Mac.</p>
+    <p>Search a structure file by substructure, exact match or similarity. Type a SMILES or SMARTS query, or click <strong>Draw / edit query…</strong> to draw it in the built-in <a href="https://lifescience.opensource.epam.com/ketcher/">Ketcher</a> editor, which runs entirely on your Mac. The editor opens in its own sheet only while you draw, so the rest of the time the results table has the room.</p>
     <ul class="features">
       <li><strong>Choice of fingerprint</strong> for similarity: FP2, FP3, FP4, MACCS or ECFP0–ECFP10. iBabel builds a fastsearch index for each fingerprint the first time it’s needed and reuses it until the data file changes.</li>
       <li><strong>Similarity results</strong> show the Tanimoto coefficient in its own column. Results can be sorted by any column, and a horizontal scroll bar brings long SMILES into view.</li>
       <li><strong>Names only</strong> returns just the molecule names, for quick lists from large databases.</li>
-      <li><strong>Draw ↔ query.</strong> Use the drawn structure as SMILES or SMARTS, load the query text into the editor, or double-click a hit to send it to Ketcher and refine it as the next query.</li>
+      <li><strong>Browse file</strong> lists every record of the file to be searched (up to 100,000) in the results table, so you can look through it before searching.</li>
+      <li><strong>Draw ↔ query.</strong> The editor opens with the current query; <em>Use drawn as SMILES</em> or <em>Use drawn as SMARTS</em> fills the query field and closes it. Double-click a hit, or use <em>Edit in Ketcher</em>, to open it in the editor and refine it as the next query.</li>
       <li>Selecting a hit shows its structure, with substructure matches highlighted.</li>
     </ul>
   </div>
   <div class="gallery">
     <figure>
-      <img src="images/search-similarity.png" width="1150" height="820" alt="The Search tab: Ketcher editor on the left, similarity search form and results with a Similarity column on the right">
-      <figcaption>A top-15 similarity search with the FP2 fingerprint. The selected hit has been sent to Ketcher for editing, and the Tanimoto scores have their own column.</figcaption>
+      <img src="images/search-similarity.png" width="1150" height="820" alt="The Search tab: a compact search form above a full-width results table with a Similarity column and the selected structure">
+      <figcaption>A top-15 similarity search with the FP2 fingerprint. The Tanimoto scores have their own column, and the selected hit is drawn on the right.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/search-browse.png" width="1150" height="820" alt="The Search tab after Browse file: all 559 records of the SD file listed before searching, with the substructure query highlighted in the drawing">
+      <figcaption>Browse file lists all 559 records before a search; the substructure query is highlighted in the selected structure.</figcaption>
     </figure>
   </div>
 </section>
@@ -211,7 +216,7 @@ brew install open-babel</code></pre>
       <li>Rebuilt for current macOS (13 Ventura or later) with a modern SwiftUI interface in a resizable window.</li>
       <li>Updated for Open Babel 3.2.1: new formats, current options, and tools rebuilt on today’s <code>obabel</code> operations.</li>
       <li>Open Babel runs in the background with progress and Cancel, so the window never freezes, and errors are reported instead of failing silently.</li>
-      <li>The Ketcher editor replaces JSME, and drawn structures pass straight into searches and back.</li>
+      <li>The Ketcher editor replaces JSME, and drawn structures pass straight into searches and back. In Search it opens in a sheet only while you draw, and Browse file lists the whole file before a search.</li>
       <li>New: fingerprint choice, similarity column, names-only search, Viewer record count and editing, ChEMBL, the UniChem and RCSB APIs, and much faster file utilities.</li>
     </ul>
     <h3>Known Open Babel issues</h3>
