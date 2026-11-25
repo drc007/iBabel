@@ -20,7 +20,7 @@
   from obabel; result tables (energies, properties, spectrophore ranking); 3D preview;
   native count/head/fields/split (3–60× faster than wc/grep on an 8 GB SD file).
 - **Viewer:** record count updates after filter, remove and delete; native record index
-  for SD/SMILES; 2D/3D; property and SMARTS filters; export; PubChem name lists; Ketcher.
+  for SD/SMILES; 2D/3D; property and SMARTS filters; export; PubChem name lists; Ketcher editing, whose default action copies the drawing to the SMARTS filter rather than editing the record.
 - **Seeker:** UniChem v1 API, CIR, new ChEMBL source, RCSB Search API v2 and Data API, in-app 3D.
 - JSME replaced by Ketcher 3.21.0; 3Dmol.js updated to 3.0.0.
 - Unit, integration and live-service tests (33).

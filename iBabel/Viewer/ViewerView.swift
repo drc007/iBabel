@@ -293,6 +293,18 @@ final class ViewerViewModel: TaskViewModel {
         }
         if let s = shown.dropFirst().first { selection = [s.id] }
         if env["IBABEL_VIEWER_3D"] == "1" { show3D = true; refreshDisplay() }
+        if env["IBABEL_VIEWER_EDIT"] == "smarts", let target = shown.dropFirst().first {
+            // Simulate the default action: edit record 2 into a query and send it to the SMARTS field.
+            edit(target.id)
+            while !ketcher.isReady { try? await Task.sleep(nanoseconds: 200_000_000) }
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            try? await ketcher.setMolecule("Clc1ccc(cc1)C(=O)N")
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            useEditorAsSmarts()
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            let rec = records.first { $0.id == target.id }
+            NSLog("[EditTest] smarts=%@ recordEdited=%@ sheetOpen=%@", smarts, rec?.isEdited == true ? "yes" : "no", showEditor ? "yes" : "no")
+        }
         if env["IBABEL_VIEWER_EDIT"] == "1", let target = shown.dropFirst().first {
             // Simulate: edit record 2 → chlorobenzene amide, apply, filter on Cl, export.
             edit(target.id)
@@ -380,13 +392,20 @@ final class ViewerViewModel: TaskViewModel {
         if n > 0 { appendLog("Reverted \(n) edited record\(n == 1 ? "" : "s")"); refreshDisplay() }
     }
 
-    func copyEditorSmiles() {
+    /// Puts the drawing's SMILES in the SMARTS filter field (and on the clipboard) and closes
+    /// the editor, leaving the record unchanged. This is the editor's default action, so that
+    /// drawing a query from a record never edits the record by accident.
+    func useEditorAsSmarts() {
         Task {
-            if let smi = try? await ketcher.smiles() {
+            do {
+                let smi = try await ketcher.smiles().trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !smi.isEmpty else { status = "The editor is empty."; return }
+                smarts = smi
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(smi, forType: .string)
-                status = "SMILES copied"
-            }
+                showEditor = false
+                status = "SMILES copied to the SMARTS field. Press Filter to use it."
+            } catch { status = error.localizedDescription }
         }
     }
 }
@@ -523,14 +542,17 @@ struct ViewerView: View {
             KetcherEditorView(controller: model.ketcher).frame(minWidth: 760, minHeight: 520)
                 .overlay { if !model.ketcher.isReady { ProgressView("Loading editor…") } }
             HStack {
-                Text("Apply replaces the structure in this list (marked ✎); the original file is not changed. Use Export to save edited records — SD data fields are kept.")
+                Text("Copy SMILES to SMARTS puts the drawing in the filter field and leaves the record alone. Apply edit replaces the record's structure in this list (marked ✎); the file itself is not changed.")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("Copy SMILES") { model.copyEditorSmiles() }.disabled(!model.ketcher.isReady)
+                Button("Apply edit to record") { model.applyEdit() }
+                    .disabled(!model.ketcher.isReady)
+                    .help("Replace this record's structure in the list with the drawing")
                 Button("Cancel") { model.showEditor = false }.keyboardShortcut(.cancelAction)
-                Button("Apply") { model.applyEdit() }
+                Button("Copy SMILES to SMARTS") { model.useEditorAsSmarts() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!model.ketcher.isReady)
+                    .help("Put the drawing's SMILES in the SMARTS filter field (and on the clipboard)")
             }
         }
         .padding()
