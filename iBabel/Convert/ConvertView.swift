@@ -341,12 +341,21 @@ struct ConvertView: View {
             Toggle("Add input file name to title (--addfilename)", isOn: $model.options.addFilename)
             Toggle("Append input index to title (--addinindex)", isOn: $model.options.addInIndex)
             Toggle("Append output index to title (--addoutindex)", isOn: $model.options.addOutIndex)
-            HStack {
-                TextField("Add/replace property (--property) name", text: $model.options.propertyName)
-                TextField("value", text: $model.options.propertyValue).frame(width: 160)
+            // Rows with more than one control use LabeledContent so the label sits in the
+            // form's label column (a bare HStack lets the first field's label run off the left edge).
+            LabeledContent("Add/replace property (--property)") {
+                HStack {
+                    TextField("name", text: $model.options.propertyName, prompt: Text("name"))
+                        .labelsHidden()
+                    Text("value")
+                    TextField("value", text: $model.options.propertyValue, prompt: Text("value"))
+                        .labelsHidden().frame(width: 160)
+                }
             }
-            HStack {
-                TextField("Add descriptors as properties (--add)", text: $model.options.addDescriptors)
+            LabeledContent("Add descriptors as properties (--add)") {
+                HStack {
+                TextField("descriptors", text: $model.options.addDescriptors, prompt: Text("e.g. MW logP"))
+                    .labelsHidden()
                 Menu("Insert") {
                     ForEach(model.descriptors, id: \.id) { d in
                         Button("\(d.id) — \(d.description)") {
@@ -355,8 +364,9 @@ struct ConvertView: View {
                         }
                     }
                 }.frame(width: 90)
+                }
             }
-            TextField("Delete properties (--delete), space separated", text: $model.options.deleteProperties)
+            TextField("Delete properties (--delete)", text: $model.options.deleteProperties, prompt: Text("names, space separated"))
             Text("Property names with spaces are not supported by obabel's --add/--delete lists.")
                 .font(.caption).foregroundStyle(.secondary)
         }
