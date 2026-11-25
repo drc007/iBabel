@@ -366,3 +366,15 @@ extension Array where Element: Equatable {
         return (0...(count - seq.count)).contains { Array(self[$0..<($0 + seq.count)]) == seq }
     }
 }
+
+final class HydrogenQueryTests: XCTestCase {
+    func testExplicitHydrogensAreRemovedFromQuerySmiles() async throws {
+        try XCTSkipUnless(OpenBabel.obabelURL != nil, "obabel not installed")
+        let stripped = await OpenBabel.smilesWithoutHydrogens("[H]c1c([H])c(Cl)c([H])c([H])c1C(=O)N([H])[H]")
+        XCTAssertFalse(stripped.contains("H"), stripped)
+        XCTAssertTrue(stripped.contains("Cl"), stripped)
+        // Unchanged when there is nothing to strip.
+        let plain = await OpenBabel.smilesWithoutHydrogens("c1ccccc1O")
+        XCTAssertEqual(plain, "c1ccccc1O")
+    }
+}

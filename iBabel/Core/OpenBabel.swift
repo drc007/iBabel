@@ -84,6 +84,18 @@ enum OpenBabel {
     }
 
     /// obabel reports "N molecules converted" on stderr; returns N if present.
+    /// Removes explicit hydrogens from a SMILES string, for use as a substructure query.
+    /// A structure loaded with explicit H gives SMILES full of [H] atoms, and each one would
+    /// force a hydrogen at that position (a benzene query with six [H] matches no substituted
+    /// rings). Returns the input unchanged if it already has no [H] or obabel can't read it.
+    static func smilesWithoutHydrogens(_ smiles: String) async -> String {
+        guard smiles.contains("[H") || smiles.contains("H]") else { return smiles }
+        guard let out = try? await runChecked(["-ismi", "-", "-osmi", "-d"], stdin: Data((smiles + "\n").utf8)).output,
+              let first = out.split(whereSeparator: { $0 == "\t" || $0 == "\n" || $0 == " " }).first,
+              !first.isEmpty else { return smiles }
+        return String(first)
+    }
+
     static func convertedCount(in stderr: String) -> Int? {
         guard let line = stderr.split(separator: "\n").last(where: { $0.contains("converted") }),
               let n = Int(line.split(separator: " ").first ?? "") else { return nil }

@@ -62,8 +62,10 @@ final class SearchViewModel: TaskViewModel {
         Task {
             do {
                 let s = asSmarts ? try await ketcher.smarts() : try await ketcher.smiles()
-                let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                var trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed.isEmpty { status = "The editor is empty."; return }
+                // Explicit H in a SMILES query would force H at those positions; SMARTS is left as drawn.
+                if !asSmarts { trimmed = await OpenBabel.smilesWithoutHydrogens(trimmed) }
                 options.query = trimmed
                 showEditor = false
                 status = "Query set from the drawing (\(asSmarts ? "SMARTS" : "SMILES"))"

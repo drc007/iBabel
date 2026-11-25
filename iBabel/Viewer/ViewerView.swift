@@ -298,12 +298,12 @@ final class ViewerViewModel: TaskViewModel {
             edit(target.id)
             while !ketcher.isReady { try? await Task.sleep(nanoseconds: 200_000_000) }
             try? await Task.sleep(nanoseconds: 800_000_000)
-            try? await ketcher.setMolecule("Clc1ccc(cc1)C(=O)N")
+            try? await ketcher.setMolecule("[H]c1c([H])c(Cl)c([H])c([H])c1C(=O)N([H])[H]")
             try? await Task.sleep(nanoseconds: 500_000_000)
             useEditorAsSmarts()
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             let rec = records.first { $0.id == target.id }
-            NSLog("[EditTest] smarts=%@ recordEdited=%@ sheetOpen=%@", smarts, rec?.isEdited == true ? "yes" : "no", showEditor ? "yes" : "no")
+            NSLog("[EditTest] smarts=%@ status=%@ recordEdited=%@ sheetOpen=%@", smarts, status, rec?.isEdited == true ? "yes" : "no", showEditor ? "yes" : "no")
         }
         if env["IBABEL_VIEWER_EDIT"] == "1", let target = shown.dropFirst().first {
             // Simulate: edit record 2 → chlorobenzene amide, apply, filter on Cl, export.
@@ -398,13 +398,14 @@ final class ViewerViewModel: TaskViewModel {
     func useEditorAsSmarts() {
         Task {
             do {
-                let smi = try await ketcher.smiles().trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !smi.isEmpty else { status = "The editor is empty."; return }
+                let drawn = try await ketcher.smiles().trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !drawn.isEmpty else { status = "The editor is empty."; return }
+                let smi = await OpenBabel.smilesWithoutHydrogens(drawn)
                 smarts = smi
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(smi, forType: .string)
                 showEditor = false
-                status = "SMILES copied to the SMARTS field. Press Filter to use it."
+                status = "SMILES copied to the SMARTS field" + (smi != drawn ? " (explicit H removed)" : "") + ". Press Filter to use it."
             } catch { status = error.localizedDescription }
         }
     }
