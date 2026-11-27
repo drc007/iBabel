@@ -130,6 +130,14 @@ brew install open-babel</code></pre>
       <li><strong>Properties</strong> (formula, mass, logP, PSA, MR, rings…), <strong>RMSD</strong>, <strong>torsion rotation</strong>, <strong>symmetry</strong>, <strong>tautomers</strong>, <strong>thermochemistry</strong> and <strong>probe grids</strong>.</li>
       <li><strong>Spectrophores™</strong> with all calculation options, plus ranking of a whole file by similarity to a query molecule.</li>
     </ul>
+    <h3>Random selection</h3>
+    <p>A plain random sample of a big collection such as ChEMBL includes compounds you would rarely want, such as large peptides, high-molecular-weight natural products and molecules with extreme logP. Random selection picks a sample of the size you choose, optionally only from molecules inside a molecular-weight and logP range.</p>
+    <ul class="features">
+      <li>If the SD file already has molecular-weight or logP fields (MW, MWt, MolWt, Mol Weight, molecular weight…; logP, cLogP, XLogP, AlogP, SlogP…), they are offered and chosen automatically. Otherwise Open Babel calculates the values.</li>
+      <li>Records are visited in random order and the first ones inside the ranges are kept. The result is a true random sample of the molecules that pass, and values are only calculated for the records checked, not the whole file. From the 8 GB ChEMBL 37 file (2.9 million records), 1,000 molecules take about 2 seconds and 50,000 about 12 seconds.</li>
+      <li>A progress bar shows the estimated time left and a Cancel button. Cancelling writes nothing. If a narrow range would take more than ten minutes, iBabel asks before carrying on.</li>
+      <li>Selected records are copied unchanged, and calculated values are added as new <code>MW</code> and <code>logP</code> fields (for SMILES, appended to the title). The seed is shown, so the same selection can be repeated.</li>
+    </ul>
     <h3>File utilities</h3>
     <p>Count lines and records, show the first lines, list SD field names, and split large files into pieces. These read the file directly and are very fast:</p>
     <table>
@@ -147,6 +155,14 @@ brew install open-babel</code></pre>
     <figure>
       <img src="images/tools-energy.png" width="1150" height="820" alt="The Tools tab with the Energy tool selected, showing a table of MMFF94 energies for 559 molecules">
       <figcaption>MMFF94 energies for 559 molecules from the Energy tool. The sidebar lists every tool.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/tools-random-progress.png" width="1150" height="820" alt="Random selection running on ChEMBL 37, with a progress bar, the estimated time left and a Cancel button">
+      <figcaption>Random selection of 50,000 molecules from ChEMBL 37 in progress, with the estimated time left and Cancel.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/tools-random.png" width="1150" height="820" alt="Random selection results: a table of the selected ChEMBL molecules with calculated MW and logP, and a summary">
+      <figcaption>1,000 molecules with MW 150–600 and logP −1 to 5, picked from 2.9 million records. MW and logP were calculated by Open Babel and saved in the output.</figcaption>
     </figure>
   </div>
 </section>
@@ -221,7 +237,7 @@ brew install open-babel</code></pre>
       <li>Updated for Open Babel 3.2.1: new formats, current options, and tools rebuilt on today’s <code>obabel</code> operations.</li>
       <li>Open Babel runs in the background with progress and Cancel, so the window never freezes, and errors are reported instead of failing silently.</li>
       <li>The Ketcher editor replaces JSME, and drawn structures pass straight into searches and back. In Search it opens in a sheet only while you draw, and Browse file lists the whole file before a search.</li>
-      <li>New: fingerprint choice, similarity column, names-only search, Viewer record count and editing, ChEMBL, the UniChem and RCSB APIs, and much faster file utilities.</li>
+      <li>New: fingerprint choice, similarity column, names-only search, Viewer record count and editing, ChEMBL, the UniChem and RCSB APIs, much faster file utilities, and random selection within an MW and logP range.</li>
     </ul>
     <h3>Known Open Babel issues</h3>
     <p class="muted">These are in Open Babel 3.2.1 itself, not iBabel. iBabel works around or reports them.</p>

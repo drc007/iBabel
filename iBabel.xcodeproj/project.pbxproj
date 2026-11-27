@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		770E59C6D3A697B4441ECCB6 /* RandomSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B867FEE99B261DA8B074285 /* RandomSelection.swift */; };
 		32B96B3636E09D3575928875 /* SeekerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 286F31401FADE3C34B03DAC2 /* SeekerTests.swift */; };
 		FF0B298B5362A6A404C7C49F /* SeekerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 783E1D711099FCDA14C2D594 /* SeekerView.swift */; };
 		2B167A7202AA521DBEE0B87A /* Services.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4152AEA404E636D36941B278 /* Services.swift */; };
@@ -61,6 +62,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		4B867FEE99B261DA8B074285 /* RandomSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RandomSelection.swift; sourceTree = "<group>"; };
 		286F31401FADE3C34B03DAC2 /* SeekerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeekerTests.swift; sourceTree = "<group>"; };
 		783E1D711099FCDA14C2D594 /* SeekerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeekerView.swift; sourceTree = "<group>"; };
 		4152AEA404E636D36941B278 /* Services.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services.swift; sourceTree = "<group>"; };
@@ -153,6 +155,7 @@
 		9A9667CEBC12CFDF7DAF183D /* Tools */ = {
 			isa = PBXGroup;
 			children = (
+				4B867FEE99B261DA8B074285 /* RandomSelection.swift */,
 				945C7B14AF112C03C6C1FE42 /* ToolsView.swift */,
 				34D734CD57C0AE14E0AD45B4 /* FileUtilities.swift */,
 				BDEC486BA32E4E23813D7CAA /* ToolCommands.swift */,
@@ -415,6 +418,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				770E59C6D3A697B4441ECCB6 /* RandomSelection.swift in Sources */,
 				FF0B298B5362A6A404C7C49F /* SeekerView.swift in Sources */,
 				2B167A7202AA521DBEE0B87A /* Services.swift in Sources */,
 				318651184DB8DBC864A95E16 /* WebService.swift in Sources */,

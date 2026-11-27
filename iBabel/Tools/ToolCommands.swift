@@ -28,6 +28,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
     case probe = "Probe grid (obprobe)"
     // native file utilities
     case fileUtilities = "File utilities"
+    case randomSelection = "Random selection"
 
     var id: String { rawValue }
 
@@ -50,6 +51,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
         case .thermo: return "thermometer.medium"
         case .probe: return "scope"
         case .fileUtilities: return "doc.text.magnifyingglass"
+        case .randomSelection: return "dice"
         }
     }
 
@@ -70,6 +72,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
         case .thermo: return "Thermochemistry from quantum-chemistry output files."
         case .probe: return "Interaction energy grid for an MMFF94 probe atom around a molecule."
         case .fileUtilities: return "Fast counts, first lines, SD field names and splitting for large files."
+        case .randomSelection: return "Pick a random sample of an SD or SMILES file, optionally only molecules inside a molecular-weight and logP range."
         }
     }
 
@@ -182,6 +185,19 @@ struct ToolSettings: Equatable {
     // File utilities
     var headLines = "50"
     var splitSize = "1000"
+
+    // Random selection
+    var sampleSize = "1000"
+    var filterMW = true
+    var mwMin = "150"
+    var mwMax = "600"
+    var filterLogP = true
+    var logPMin = "-1"
+    var logPMax = "5"
+    var mwSource = RandomSelection.Source.calculate
+    var logPSource = RandomSelection.Source.calculate
+    var seed = ""
+    var keepFileOrder = true
 
     static let normalizations = ["No", "ZeroMean", "UnitStd", "ZeroMeanAndUnitStd"]
     static let accuracies = ["1", "2", "5", "10", "15", "20", "30", "36", "45", "60"]
@@ -324,7 +340,7 @@ struct ToolSettings: Equatable {
             a += [try require(probeType, "the probe atom type"), try require(probeCharge, "the probe charge"), inputPath]
             return ("obprobe", a, !outputPath.isEmpty)
 
-        case .fileUtilities:
+        case .fileUtilities, .randomSelection:
             throw BuildError.missing("an action")
         }
     }

@@ -56,6 +56,16 @@ enum Alerts {
         alert.runModal()
     }
 
+    /// Asks a question with `button` and Cancel; returns true for `button`.
+    static func confirm(_ message: String, info: String = "", button: String = "OK") -> Bool {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.informativeText = info
+        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     static func show(error: Error) {
         show("Something went wrong", info: error.localizedDescription)
     }

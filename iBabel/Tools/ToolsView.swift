@@ -23,12 +23,20 @@ final class ToolsViewModel: TaskViewModel {
     @Published var distanceRows: [DistanceRow] = []
     @Published var previewHTML = MoleculeHTML.message("Run a tool to preview its output in 3D")
 
+    // Random selection
+    @Published var sampleRows: [RandomSelection.Selected] = []
+    @Published var sampleFields: [String] = []
+    @Published var sampleProgress: RandomSelection.Progress?
+    @Published var sampleSecondsLeft: Double?
+    @Published var sampleEstimateTime = Date()
+
     func load() async {
         let ffs = await OpenBabel.plugins("forcefields").map(\.id)
         if !ffs.isEmpty { forcefields = ffs }
     }
 
     func inputChosen(_ url: URL) {
+        if selected == .randomSelection { detectFields(url) }
         guard settings.outputPath.isEmpty, let kind = selected else { return }
         let base = url.deletingPathExtension()
         switch kind {
@@ -38,6 +46,9 @@ final class ToolsViewModel: TaskViewModel {
             settings.outputPath = base.path + "_" + suffix(kind) + ".txt"
         case .tautomers:
             settings.outputPath = base.path + "_tautomers.smi"
+        case .randomSelection:
+            let ext = url.pathExtension.isEmpty ? "sdf" : url.pathExtension
+            settings.outputPath = base.path + "_random." + ext
         default: break
         }
     }
@@ -61,9 +72,11 @@ final class ToolsViewModel: TaskViewModel {
 
     func clearResults() {
         textOutput = ""; propertyRows = []; energyRows = []; distanceRows = []
+        sampleRows = []; sampleProgress = nil; sampleSecondsLeft = nil
     }
 
     func run() {
+        if selected == .randomSelection { randomSelection(); return }
         guard let kind = selected, Alerts.requireObabel() else { return }
         let s = settings
         let cmd: (tool: String, args: [String], stdoutToFile: Bool)
@@ -144,6 +157,160 @@ final class ToolsViewModel: TaskViewModel {
         }
     }
 
+    // MARK: Random selection
+
+    /// Reads the SD fields near the start of the file and picks MW / logP fields if present.
+    func detectFields(_ url: URL) {
+        sampleFields = []
+        settings.mwSource = .calculate
+        settings.logPSource = .calculate
+        guard (try? RandomSelection.isSDF(url)) == true else { return }
+        Task {
+            let tags = (try? await Task.detached { try FileScanner.sdTags(url, limitBytes: 5 << 20) }.value) ?? []
+            guard self.settings.inputPath == url.path else { return }
+            self.sampleFields = tags
+            if let f = RandomSelection.matchingFields(tags, for: .mw).first { self.settings.mwSource = .field(f) }
+            if let f = RandomSelection.matchingFields(tags, for: .logP).first { self.settings.logPSource = .field(f) }
+        }
+    }
+
+    private func parseRange(_ on: Bool, _ lo: String, _ hi: String, _ what: String) throws -> RandomSelection.ValueRange? {
+        guard on else { return nil }
+        let l = lo.trimmingCharacters(in: .whitespaces), h = hi.trimmingCharacters(in: .whitespaces)
+        guard l.isEmpty || Double(l) != nil, h.isEmpty || Double(h) != nil else {
+            throw ToolSettings.BuildError.missing("numbers for the \(what) range (leave one empty for no limit)")
+        }
+        return RandomSelection.ValueRange(min: Double(l), max: Double(h))
+    }
+
+    static func duration(_ seconds: Double) -> String {
+        guard seconds.isFinite else { return "unknown" }
+        if seconds < 1 { return "under a second" }
+        if seconds < 90 { return "\(Int(seconds.rounded())) s" }
+        if seconds < 5400 { return "\(Int((seconds / 60).rounded())) min" }
+        return String(format: "%.1f h", seconds / 3600)
+    }
+
+    func randomSelection() {
+        let s = settings
+        let options: RandomSelection.Options
+        do {
+            guard !s.inputPath.isEmpty else { throw ToolSettings.BuildError.missing("an input file") }
+            guard !s.outputPath.isEmpty else { throw ToolSettings.BuildError.missing("an output file") }
+            guard let n = Int(s.sampleSize.trimmingCharacters(in: .whitespaces)), n > 0 else {
+                throw ToolSettings.BuildError.missing("how many molecules to pick")
+            }
+            let seedText = s.seed.trimmingCharacters(in: .whitespaces)
+            guard seedText.isEmpty || UInt64(seedText) != nil else {
+                throw ToolSettings.BuildError.missing("a whole number for the seed, or leave it empty")
+            }
+            let input = URL(fileURLWithPath: s.inputPath)
+            guard input.standardizedFileURL != URL(fileURLWithPath: s.outputPath).standardizedFileURL else {
+                throw ToolSettings.BuildError.missing("an output file different from the input")
+            }
+            let sdf = try RandomSelection.isSDF(input)
+            options = RandomSelection.Options(
+                input: input, output: URL(fileURLWithPath: s.outputPath), sdf: sdf, count: n,
+                mwRange: try parseRange(s.filterMW, s.mwMin, s.mwMax, "MW"),
+                logPRange: try parseRange(s.filterLogP, s.logPMin, s.logPMax, "logP"),
+                mwSource: sdf ? s.mwSource : .calculate, logPSource: sdf ? s.logPSource : .calculate,
+                seed: UInt64(seedText) ?? UInt64.random(in: 1 ... 999_999),
+                keepFileOrder: s.keepFileOrder, existingFields: sampleFields,
+                obabel: OpenBabel.obabelURL)
+        } catch {
+            status = error.localizedDescription; return
+        }
+        if !options.calculated.isEmpty && !Alerts.requireObabel() { return }
+
+        clearResults()
+        let est = RandomSelection.estimate(fileSize: RandomSelection.fileSize(options.input), options: options)
+        appendLog("Random selection of \(options.count) from \(options.input.lastPathComponent) (seed \(options.seed)). "
+                  + "Estimated ≈ \(Self.duration(est.index)) to index + ≈ \(Self.duration(est.select)) to select.")
+        sampleProgress = RandomSelection.Progress(phase: .indexing, fraction: 0, secondsLeft: est.index + est.select)
+        sampleSecondsLeft = est.index + est.select
+        sampleEstimateTime = Date()
+
+        perform("Selecting") {
+            do {
+                let outcome = try await RandomSelection.run(options, progress: { p in
+                    Task { @MainActor in self.showProgress(p) }
+                }, confirmLongRun: { secs in
+                    await MainActor.run {
+                        Alerts.confirm("This selection will take about \(Self.duration(secs))",
+                                       info: "Few molecules pass the MW and logP range, so many records have to be checked. Continue, or cancel and widen the range?",
+                                       button: "Continue")
+                    }
+                })
+                self.sampleProgress = nil
+                self.sampleRows = outcome.selected
+                #if DEBUG
+                FileHandle.standardError.write(Data("DONE \(Date().timeIntervalSince1970)\n".utf8))
+                #endif
+                self.textOutput = self.summaryText(outcome, options: options)
+                let short = outcome.summary.accepted < options.count
+                self.status = "\(outcome.summary.accepted.formatted()) molecules written" + (short ? " (fewer pass the filters than requested)" : "")
+            } catch is CancellationError {
+                self.cancelledSummary(); throw CancellationError()
+            }
+        }
+    }
+
+    private func cancelledSummary() {
+        let examined = sampleProgress?.examined ?? 0
+        sampleProgress = nil
+        textOutput = examined > 0 ? "Cancelled after examining \(examined.formatted()) records. No file was written."
+                                  : "Cancelled while indexing the file. No file was written."
+    }
+
+    private func showProgress(_ p: RandomSelection.Progress) {
+        guard isRunning else { return }
+        let phaseChanged = sampleProgress?.phase != p.phase
+        sampleProgress = p
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["IBABEL_ETA_LOG"] == "1" {
+            FileHandle.standardError.write(Data(String(format: "ETA %.2f %@ f=%.3f left=%.1f smoothed=%.1f examined=%d accepted=%d\n",
+                Date().timeIntervalSince1970, "\(p.phase)", p.fraction, p.secondsLeft ?? -1, sampleSecondsLeft ?? -1,
+                p.examined, p.accepted).utf8))
+        }
+        #endif
+        if let left = p.secondsLeft, left.isFinite {
+            // Smooth the estimate so it doesn't jump with each batch.
+            // Smooth against the countdown value, not the stale one.
+            let shown = sampleSecondsLeft.map { $0 - Date().timeIntervalSince(sampleEstimateTime) }
+            sampleSecondsLeft = phaseChanged ? left : shown.map { $0.isFinite ? 0.7 * max($0, 0) + 0.3 * left : left } ?? left
+            sampleEstimateTime = Date()
+        } else if p.phase == .writing {
+            sampleSecondsLeft = nil
+        }
+    }
+
+    private func summaryText(_ o: RandomSelection.Outcome, options: RandomSelection.Options) -> String {
+        let s = o.summary
+        func source(_ p: RandomSelection.Property) -> String {
+            guard options.range(p) != nil else { return "not filtered" }
+            switch options.source(p) {
+            case .calculate: return "calculated by Open Babel, saved as <\(options.outputField(p))>"
+            case .field(let f): return "from field <\(f)>"
+            }
+        }
+        func range(_ r: RandomSelection.ValueRange?) -> String {
+            guard let r else { return "" }
+            return " \(r.min.map { String($0) } ?? "–∞") to \(r.max.map { String($0) } ?? "∞"),"
+        }
+        var lines = [
+            "\(s.accepted.formatted()) of \(options.count.formatted()) requested written to \(options.output.path)",
+            "Records in file:    \(s.records.formatted())  (indexed in \(String(format: "%.1f", s.indexSeconds)) s)",
+            "Records examined:   \(s.examined.formatted())  (\(String(format: "%.1f", s.selectSeconds)) s)",
+            "MW:  \(range(options.mwRange)) \(source(.mw)); outside range: \(s.outsideMW.formatted())",
+            "logP:\(range(options.logPRange)) \(source(.logP)); outside range: \(s.outsideLogP.formatted())",
+        ]
+        if s.missing > 0 { lines.append("Missing or non-numeric values: \(s.missing.formatted())") }
+        if s.unreadable > 0 { lines.append("Not readable by Open Babel: \(s.unreadable.formatted())") }
+        lines.append("Seed: \(options.seed)  (enter it in Seed to repeat this selection)")
+        if s.accepted < options.count { lines.append("Only \(s.accepted.formatted()) molecules in the file pass the filters.") }
+        return lines.joined(separator: "\n")
+    }
+
     // MARK: File utilities
 
     func countFile() {
@@ -213,12 +380,23 @@ struct ToolsView: View {
         .task {
             // IBABEL_TOOLS="<tool name>|<input>" selects a tool and runs it (screenshots).
             let parts = (ProcessInfo.processInfo.environment["IBABEL_TOOLS"] ?? "").components(separatedBy: "|")
-            guard parts.count == 2, let kind = ToolKind.allCases.first(where: { $0.rawValue.hasPrefix(parts[0]) }) else { return }
+            // An optional third part sets the output file; IBABEL_RANDOM="n|mwMin|mwMax|logPMin|logPMax|seed"
+            // sets the random-selection options.
+            guard parts.count >= 2, let kind = ToolKind.allCases.first(where: { $0.rawValue.hasPrefix(parts[0]) }) else { return }
             model.selected = kind
             try? await Task.sleep(nanoseconds: 400_000_000)
             model.settings.inputPath = parts[1]
             model.settings.forcefield = "MMFF94"
+            if parts.count > 2 { model.settings.outputPath = parts[2] }
             model.inputChosen(URL(fileURLWithPath: parts[1]))
+            let r = (ProcessInfo.processInfo.environment["IBABEL_RANDOM"] ?? "").components(separatedBy: "|")
+            if r.count == 6 {
+                model.settings.sampleSize = r[0]
+                model.settings.mwMin = r[1]; model.settings.mwMax = r[2]
+                model.settings.logPMin = r[3]; model.settings.logPMax = r[4]
+                model.settings.seed = r[5]
+            }
+            if kind == .randomSelection { try? await Task.sleep(nanoseconds: 500_000_000) }   // field detection
             model.run()
         }
         #endif
@@ -246,7 +424,7 @@ extension ToolsView {
     @ViewBuilder private var sidebarSections: some View {
         Section("Open Babel operations") { ForEach(ToolKind.obabelOps) { row($0) } }
         Section("Open Babel programs") { ForEach(ToolKind.programs) { row($0) } }
-        Section("Utilities") { row(.fileUtilities) }
+        Section("Utilities") { row(.fileUtilities); row(.randomSelection) }
     }
 
     @ViewBuilder private func row(_ kind: ToolKind) -> some View {
@@ -285,8 +463,15 @@ struct ToolDetail: View {
             }
             Divider()
             form
+            if kind == .randomSelection, model.isRunning, let p = model.sampleProgress {
+                SelectionProgressRow(progress: p, secondsLeft: model.sampleSecondsLeft, estimatedAt: model.sampleEstimateTime,
+                                     total: Int(model.settings.sampleSize) ?? 0) {
+                    model.cancel()
+                }
+            }
             if kind != .fileUtilities {
-                RunBar(model: model, title: "Run") { model.run() }
+                RunBar(model: model, title: kind == .randomSelection ? "Select" : "Run",
+                       showsCancel: kind != .randomSelection || model.sampleProgress == nil) { model.run() }
             } else {
                 HStack { Spacer(); if model.isRunning { ProgressView().controlSize(.small) }; Text(model.status).foregroundStyle(.secondary) }
             }
@@ -463,6 +648,9 @@ struct ToolDetail: View {
                 LabeledField("Padding", text: s.probePadding)
             }
 
+        case .randomSelection:
+            randomSelectionForm
+
         case .fileUtilities:
             HStack {
                 Button("Count lines and records") { model.countFile() }
@@ -480,6 +668,59 @@ struct ToolDetail: View {
         }
     }
 
+    @ViewBuilder private var randomSelectionForm: some View {
+        let s = $model.settings
+        let isSmiles = (try? RandomSelection.isSDF(URL(fileURLWithPath: model.settings.inputPath))) == false
+        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+            GridRow {
+                Text("Molecules").fixedSize().gridColumnAlignment(.trailing)
+                HStack {
+                    TextField("", text: s.sampleSize).textFieldStyle(.roundedBorder).frame(width: 90)
+                    Text("Seed").fixedSize()
+                    TextField("", text: s.seed, prompt: Text("random")).textFieldStyle(.roundedBorder).frame(width: 90)
+                        .help("Enter the seed from an earlier run to repeat the same selection.")
+                    Toggle("Keep file order", isOn: s.keepFileOrder)
+                        .help("Off: molecules are written in the random order they were picked.")
+                }
+            }
+            rangeRow("Molecular weight", on: s.filterMW, lo: s.mwMin, hi: s.mwMax, source: s.mwSource,
+                     property: .mw, smiles: isSmiles)
+            rangeRow("logP", on: s.filterLogP, lo: s.logPMin, hi: s.logPMax, source: s.logPSource,
+                     property: .logP, smiles: isSmiles)
+        }
+        Text("Reads SD and SMILES files directly, so multi-gigabyte files are fine. Records are visited in random order and the first that pass the ranges are kept, so values are only calculated for the records checked, not the whole file. Calculated values are added to the output as new fields (SMILES: appended to the title). Leave a limit empty for no limit.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private func rangeRow(_ title: String, on: Binding<Bool>, lo: Binding<String>, hi: Binding<String>,
+                                       source: Binding<RandomSelection.Source>, property: RandomSelection.Property,
+                                       smiles: Bool) -> some View {
+        let matches = RandomSelection.matchingFields(model.sampleFields, for: property)
+        let others = model.sampleFields.filter { !matches.contains($0) }
+        GridRow {
+            Toggle(title, isOn: on).fixedSize().gridColumnAlignment(.trailing)
+            HStack {
+                Text("from").fixedSize()
+                TextField("", text: lo, prompt: Text("no limit")).textFieldStyle(.roundedBorder).frame(width: 70)
+                Text("to").fixedSize()
+                TextField("", text: hi, prompt: Text("no limit")).textFieldStyle(.roundedBorder).frame(width: 70)
+                Picker("Values", selection: source) {
+                    Text("Calculate with Open Babel").tag(RandomSelection.Source.calculate)
+                    if !smiles && !matches.isEmpty {
+                        Divider()
+                        ForEach(matches, id: \.self) { Text("Field <\($0)>").tag(RandomSelection.Source.field($0)) }
+                    }
+                    if !smiles && !others.isEmpty {
+                        Divider()
+                        ForEach(others, id: \.self) { Text("Field <\($0)>").tag(RandomSelection.Source.field($0)) }
+                    }
+                }
+                .frame(width: 330)
+            }
+            .disabled(!on.wrappedValue)
+        }
+    }
+
     private var forcefieldPicker: some View {
         Picker("Force field", selection: $model.settings.forcefield) {
             ForEach(model.forcefields, id: \.self) { Text($0).tag($0) }
@@ -494,7 +735,19 @@ struct ToolDetail: View {
     }
 
     @ViewBuilder private var results: some View {
-        if kind == .properties && !model.propertyRows.isEmpty {
+        if kind == .randomSelection && !model.sampleRows.isEmpty {
+            VStack(spacing: 6) {
+                Table(model.sampleRows) {
+                    TableColumn("Record") { Text("\($0.index + 1)").monospacedDigit() }.width(70)
+                    TableColumn("Title") { Text($0.title).textSelection(.enabled) }.width(min: 120, ideal: 260)
+                    TableColumn("MW") { Text(Self.format($0.values[.mw], 2)).monospacedDigit() }.width(80)
+                    TableColumn("logP") { Text(Self.format($0.values[.logP], 2)).monospacedDigit() }.width(70)
+                    TableColumn("Values") { Text(Self.valueSource($0)) }.width(min: 80, ideal: 120)
+                }
+                .frame(minHeight: 120)
+                LogView(text: model.textOutput).frame(height: 120)
+            }
+        } else if kind == .properties && !model.propertyRows.isEmpty {
             Table(model.propertyRows) {
                 TableColumn("#") { Text("\($0.id + 1)") }.width(36)
                 TableColumn("Formula") { Text($0.values["formula"] ?? "") }
@@ -530,6 +783,54 @@ struct ToolDetail: View {
             }
         } else {
             LogView(text: model.textOutput)
+        }
+    }
+}
+
+extension ToolDetail {
+    static func format(_ v: Double?, _ places: Int) -> String {
+        v.map { String(format: "%.\(places)f", $0) } ?? "–"
+    }
+
+    static func valueSource(_ s: RandomSelection.Selected) -> String {
+        if s.values.isEmpty { return "–" }
+        if s.calculated.isEmpty { return "file" }
+        return s.calculated.count == s.values.count ? "calculated" : "file + calculated"
+    }
+}
+
+/// Progress bar, phase, estimated time left and Cancel for a random selection.
+struct SelectionProgressRow: View {
+    let progress: RandomSelection.Progress
+    let secondsLeft: Double?
+    let estimatedAt: Date
+    let total: Int
+    let cancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ProgressView(value: min(max(progress.fraction, 0), 1)).frame(maxWidth: 260)
+            Text(phaseText).monospacedDigit().lineLimit(1)
+            if let left = secondsLeft, progress.phase != .writing {
+                // Counts down between estimates.
+                TimelineView(.periodic(from: estimatedAt, by: 1)) { context in
+                    let now = max(left - context.date.timeIntervalSince(estimatedAt), 0)
+                    Text(now < 1 ? "almost done" : "about \(ToolsViewModel.duration(now)) left")
+                        .foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            Spacer()
+            Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.08)))
+    }
+
+    private var phaseText: String {
+        switch progress.phase {
+        case .indexing: return "Indexing records… \(Int(progress.fraction * 100))%"
+        case .selecting: return "Selecting: \(progress.accepted.formatted()) of \(total.formatted()) found, \(progress.examined.formatted()) checked"
+        case .writing: return "Writing \(progress.accepted.formatted()) molecules…"
         }
     }
 }

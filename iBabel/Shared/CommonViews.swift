@@ -139,6 +139,8 @@ struct RunBar: View {
     @ObservedObject var model: TaskViewModel
     var title = "Run"
     var showCommand: (() -> Void)? = nil
+    /// False when the view shows its own Cancel button.
+    var showsCancel = true
     let action: () -> Void
 
     var body: some View {
@@ -147,7 +149,7 @@ struct RunBar: View {
             Spacer()
             if model.isRunning { ProgressView().controlSize(.small) }
             Text(model.status).foregroundStyle(.secondary).lineLimit(1)
-            if model.isRunning {
+            if model.isRunning && showsCancel {
                 Button("Cancel") { model.cancel() }
             }
             Button(title, action: action)

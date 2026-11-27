@@ -40,6 +40,10 @@ enum ProcessRunnerError: LocalizedError {
 
 enum ProcessRunner {
 
+    /// A child that exits (or crashes) before reading all its input would otherwise kill
+    /// the app with SIGPIPE while we write to its stdin.
+    private static let ignoreSIGPIPE: Void = { signal(SIGPIPE, SIG_IGN); return () }()
+
     /// Runs `executable` with `arguments`.
     /// - Parameters:
     ///   - stdin: data written to the process's standard input, if any.
@@ -51,6 +55,7 @@ enum ProcessRunner {
                     stdin: Data? = nil,
                     stdoutFile: URL? = nil,
                     currentDirectory: URL? = nil) async throws -> ProcessResult {
+        _ = ignoreSIGPIPE
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw ProcessRunnerError.executableNotFound(executable.path)
         }
@@ -124,7 +129,8 @@ enum ProcessRunner {
 
                 if let stdin, let inPipe {
                     DispatchQueue.global(qos: .userInitiated).async {
-                        inPipe.fileHandleForWriting.write(stdin)
+                        // The throwing write reports EPIPE instead of raising an exception.
+                        try? inPipe.fileHandleForWriting.write(contentsOf: stdin)
                         try? inPipe.fileHandleForWriting.close()
                     }
                 }

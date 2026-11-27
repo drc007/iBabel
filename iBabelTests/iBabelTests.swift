@@ -378,3 +378,147 @@ final class HydrogenQueryTests: XCTestCase {
         XCTAssertEqual(plain, "c1ccccc1O")
     }
 }
+
+final class RandomSelectionTests: XCTestCase {
+    private func tempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ibabel-random-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir
+    }
+
+    /// An SD record with an empty structure and the given fields.
+    private func record(_ title: String, _ fields: [(String, String)]) -> String {
+        "\(title)\n  test\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n"
+            + fields.map { "> <\($0.0)>\n\($0.1)\n\n" }.joined() + "$$$$\n"
+    }
+
+    func testFieldNameAliases() {
+        let mwNames = ["MW", "MW.", "MWt", "Mwt", "MolWt", "mol. wt.", "Mol Weight", "molecular weight", "Molecular_Weight"]
+        let logPNames = ["XLogP", "cLogP", "ClogP", "LogP", "logp", "calc LogP", "AlogP", "MlogP", "eLogP", "SlogP"]
+        XCTAssertEqual(RandomSelection.matchingFields(mwNames + ["chembl_id", "MWfreebase"], for: .mw), mwNames)
+        XCTAssertEqual(RandomSelection.matchingFields(logPNames + ["chembl_id", "logD"], for: .logP), logPNames)
+        XCTAssertTrue(RandomSelection.matchingFields(["chembl_id"], for: .mw).isEmpty)
+    }
+
+    func testRecordEnds() throws {
+        let dir = try tempDir()
+        let sdf = dir.appendingPathComponent("a.sdf")
+        let text = record("one", []) + record("two", []) + "last\n  x\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END"
+        try text.write(to: sdf, atomically: true, encoding: .utf8)
+        let ends = try FileScanner.recordEnds(sdf, sdf: true, threads: 1)
+        XCTAssertEqual(ends.count, 3)
+        XCTAssertEqual(ends.last, text.utf8.count)
+        // Trailing blank line after the last $$$$ is not a record.
+        try (record("one", []) + record("two", []) + "\n").write(to: sdf, atomically: true, encoding: .utf8)
+        XCTAssertEqual(try FileScanner.recordEnds(sdf, sdf: true).count, 2)
+
+        let smi = dir.appendingPathComponent("a.smi")
+        try "CCO ethanol\nc1ccccc1 benzene\nC methane".write(to: smi, atomically: true, encoding: .utf8)
+        XCTAssertEqual(try FileScanner.recordEnds(smi, sdf: false), [12, 29, 38])
+    }
+
+    func testTextHelpers() {
+        let r = record("CHEMBL1", [("MW", "355.4 g/mol"), ("cLogP", "2.1")])
+        XCTAssertEqual(RandomSelection.sdTitle(r), "CHEMBL1")
+        XCTAssertEqual(RandomSelection.sdValue(r, field: "MW").flatMap(RandomSelection.number), 355.4)
+        XCTAssertEqual(RandomSelection.sdValue(r, field: "cLogP"), "2.1")
+        XCTAssertNil(RandomSelection.sdValue(r, field: "logP"))
+        let added = RandomSelection.addingFields([("MW", "1.5")], to: r)
+        XCTAssertTrue(added.hasSuffix("> <cLogP>\n2.1\n\n> <MW>\n1.5\n\n$$$$\n"), added)
+        XCTAssertEqual(RandomSelection.addingToSmilesTitle(["46.07", "-0.0014"], to: "CCO ethanol\n"), "CCO ethanol 46.07 -0.0014\n")
+        XCTAssertEqual(RandomSelection.smilesWithTitle("CCO ethanol\n", "7"), "CCO 7\n")
+        XCTAssertEqual(RandomSelection.shuffledIndices(10, seed: 42), RandomSelection.shuffledIndices(10, seed: 42))
+        XCTAssertEqual(Set(RandomSelection.shuffledIndices(1000, seed: 1)), Set(0..<1000))
+    }
+
+    /// Values from the file's own fields: every pick is in range, same seed = same file,
+    /// and records are copied unchanged.
+    func testSelectionFromFileFields() async throws {
+        let dir = try tempDir()
+        let input = dir.appendingPathComponent("in.sdf")
+        let records = (0..<200).map { i in
+            record("m\(i)", [("Mol Weight", String(100 + i * 5)), ("cLogP", String(format: "%.2f", -3 + Double(i) * 0.05))])
+        }
+        try records.joined().write(to: input, atomically: true, encoding: .utf8)
+        var o = RandomSelection.Options(input: input, output: dir.appendingPathComponent("out.sdf"), sdf: true, count: 25,
+                                        mwRange: .init(min: 300, max: 800), logPRange: .init(min: nil, max: 5),
+                                        mwSource: .field("Mol Weight"), logPSource: .field("cLogP"), seed: 7)
+        let first = try await RandomSelection.run(o, progress: { _ in })
+        XCTAssertEqual(first.selected.count, 25)
+        XCTAssertTrue(first.selected.allSatisfy { ($0.values[.mw] ?? 0) >= 300 && ($0.values[.mw] ?? 0) <= 800 })
+        XCTAssertEqual(first.selected.map(\.index), first.selected.map(\.index).sorted())
+        let out1 = try String(contentsOf: o.output, encoding: .utf8)
+        XCTAssertEqual(out1, first.selected.map { records[$0.index] }.joined())
+
+        o.output = dir.appendingPathComponent("out2.sdf")
+        _ = try await RandomSelection.run(o, progress: { _ in })
+        XCTAssertEqual(try String(contentsOf: o.output, encoding: .utf8), out1)
+
+        // Asking for more than pass: all passing records (MW 300–800 → i 40…140 = 101).
+        o.count = 1000
+        let all = try await RandomSelection.run(o, progress: { _ in })
+        XCTAssertEqual(all.selected.count, 101)
+        XCTAssertEqual(all.summary.outsideMW, 99)
+    }
+
+    /// Declining the long-run confirmation stops the run and writes no file.
+    func testDecliningLongRunWritesNothing() async throws {
+        let dir = try tempDir()
+        let input = dir.appendingPathComponent("in.sdf")
+        try (0..<10_000).map { record("m\($0)", [("MW", String($0))]) }.joined().write(to: input, atomically: true, encoding: .utf8)
+        let o = RandomSelection.Options(input: input, output: dir.appendingPathComponent("out.sdf"), sdf: true, count: 10,
+                                        mwRange: .init(min: 50_000, max: nil), logPRange: nil, mwSource: .field("MW"), seed: 1)
+        do {
+            _ = try await RandomSelection.run(o, longRunSeconds: 0, progress: { _ in }, confirmLongRun: { _ in false })
+            XCTFail("expected cancellation")
+        } catch is CancellationError {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: o.output.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["in.sdf"])
+    }
+
+    /// Cancelling a running selection throws and writes no file.
+    func testCancelWritesNothing() async throws {
+        let dir = try tempDir()
+        let input = dir.appendingPathComponent("in.sdf")
+        try (0..<50_000).map { record("", [("ID", "X\($0)"), ("MW", String($0 % 700))]) }.joined()
+            .write(to: input, atomically: true, encoding: .utf8)
+        let o = RandomSelection.Options(input: input, output: dir.appendingPathComponent("out.sdf"), sdf: true, count: 40_000,
+                                        mwRange: .init(min: 100, max: 500), logPRange: nil, mwSource: .field("MW"), seed: 2)
+        let task = Task { try await RandomSelection.run(o, progress: { _ in }) }
+        task.cancel()
+        do { _ = try await task.value; XCTFail("expected cancellation") } catch is CancellationError {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["in.sdf"])
+        // Titles fall back to the first field when the title line is empty.
+        XCTAssertEqual(RandomSelection.firstFieldValue(record("", [("ID", "X7")])), "X7")
+    }
+
+    /// Values calculated by Open Babel are added to the output as new fields.
+    func testSelectionWithCalculatedValues() async throws {
+        try XCTSkipUnless(OpenBabel.obabelURL != nil, "obabel not installed")
+        let dir = try tempDir()
+        let smiles = dir.appendingPathComponent("in.smi")
+        try ["CCO ethanol", "c1ccccc1 benzene", "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCC triacontane", "OC(=O)c1ccccc1O salicylic",
+             "", "CC(=O)Oc1ccccc1C(=O)O aspirin", "not_a_smiles bad"].joined(separator: "\n")
+            .write(to: smiles, atomically: true, encoding: .utf8)
+        let sdf = dir.appendingPathComponent("in.sdf")
+        try await OpenBabel.runChecked([smiles.path, "-O", sdf.path, "-e"])
+
+        let o = RandomSelection.Options(input: sdf, output: dir.appendingPathComponent("out.sdf"), sdf: true, count: 10,
+                                        mwRange: .init(min: 40, max: 200), logPRange: .init(min: -1, max: 5),
+                                        seed: 3, obabel: OpenBabel.obabelURL, workers: 2)
+        let result = try await RandomSelection.run(o, progress: { _ in })
+        XCTAssertEqual(Set(result.selected.map(\.title)), ["ethanol", "benzene", "salicylic", "aspirin"])
+        let out = try String(contentsOf: o.output, encoding: .utf8)
+        XCTAssertEqual(out.components(separatedBy: "> <MW>").count - 1, 4)
+        XCTAssertEqual(out.components(separatedBy: "> <logP>").count - 1, 4)
+
+        let s = RandomSelection.Options(input: smiles, output: dir.appendingPathComponent("out.smi"), sdf: false, count: 10,
+                                        mwRange: .init(min: 40, max: 200), logPRange: nil, seed: 3,
+                                        obabel: OpenBabel.obabelURL, workers: 2)
+        let smiResult = try await RandomSelection.run(s, progress: { _ in })
+        XCTAssertEqual(smiResult.selected.count, 4)
+        let lines = try String(contentsOf: s.output, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(lines.first?.hasPrefix("CCO ethanol 46.0"), true, "\(lines)")
+    }
+}

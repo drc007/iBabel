@@ -109,7 +109,9 @@ enum FileScanner {
     }
 
     /// Lists the distinct SD data tags (`> <NAME>`), sorted.
-    static func sdTags(_ url: URL, isCancelled: @escaping @Sendable () -> Bool = { false }) throws -> [String] {
+    /// - Parameter limitBytes: stop after reading about this many bytes (nil = whole file).
+    static func sdTags(_ url: URL, limitBytes: Int? = nil,
+                       isCancelled: @escaping @Sendable () -> Bool = { false }) throws -> [String] {
         let fd = open(url.path, O_RDONLY)
         guard fd >= 0 else { throw ScanError.cannotOpen(url.path) }
         defer { close(fd) }
@@ -138,11 +140,108 @@ enum FileScanner {
                 lineStart = nlIndex + 1
                 p = UnsafeMutableRawPointer(nl) + 1
             }
+            if let limitBytes, offset >= off_t(limitBytes) { break }   // complete lines only
             carry = filled - lineStart
             if carry == blockSize { carry = 0 }          // absurdly long line: drop it
             if carry > 0 && lineStart > 0 { memmove(buffer, buffer + lineStart, carry) }
         }
         return tags.sorted()
+    }
+
+    /// The end offset (exclusive) of every record, in file order, so record `k` is the bytes
+    /// `ends[k-1] ..< ends[k]` (from 0 for the first).
+    /// - SD files: a record ends after its `$$$$` line. Text after the last `$$$$` that is not
+    ///   just whitespace becomes a final record ending at the end of the file.
+    /// - Other files (SMILES): one record per line; a last line without a newline is included.
+    /// Reads in parallel like `count`.
+    static func recordEnds(_ url: URL, sdf: Bool,
+                           threads: Int = min(8, ProcessInfo.processInfo.activeProcessorCount),
+                           progress: (@Sendable (Double) -> Void)? = nil,
+                           isCancelled: @escaping @Sendable () -> Bool = { false }) throws -> [Int] {
+        let fd = open(url.path, O_RDONLY)
+        guard fd >= 0 else { throw ScanError.cannotOpen(url.path) }
+        defer { close(fd) }
+        var st = stat()
+        fstat(fd, &st)
+        let size = Int(st.st_size)
+        if size == 0 { return [] }
+        _ = fcntl(fd, F_RDAHEAD, 1)
+
+        let overlap = 4096                       // lets a "$$$$" line that crosses a block be finished
+        let workers = max(1, min(threads, size / blockSize + 1))
+        let chunk = (size + workers - 1) / workers
+        var perWorker = [[Int]](repeating: [], count: workers)
+        let done = ManagedCounter()
+        let cancelled = ManagedFlag()
+        let lock = NSLock()
+
+        DispatchQueue.concurrentPerform(iterations: workers) { w in
+            let start = w * chunk
+            let end = min(size, start + chunk)
+            guard start < end else { return }
+            let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: blockSize + overlap)
+            defer { buffer.deallocate() }
+            var local: [Int] = []
+            local.reserveCapacity(sdf ? (end - start) / 2000 : (end - start) / 40)
+            // An SD record can also start at byte 0 with "$$$$" (an empty record): treat the
+            // file start as if preceded by a newline.
+            if sdf && start == 0 {
+                var first = [UInt8](repeating: 0, count: 4)
+                if pread(fd, &first, 4, 0) == 4, first == marker {
+                    var line = [UInt8](repeating: 0, count: overlap)
+                    let got = pread(fd, &line, overlap, 0)
+                    if got > 0, let nl = line[0..<got].firstIndex(of: 0x0A) { local.append(nl + 1) }
+                }
+            }
+            var offset = start
+            while offset < end {
+                if cancelled.value { return }
+                if isCancelled() { cancelled.value = true; return }
+                let want = min(blockSize, end - offset)
+                let got = pread(fd, buffer, want + overlap, off_t(offset))
+                guard got > 0 else { break }
+                let owned = min(want, got)
+                let base = UnsafeMutableRawPointer(buffer)
+                var p = base
+                let ownedEnd = base + owned
+                let readEnd = base + got
+                while p < ownedEnd, let nl = memchr(p, 0x0A, ownedEnd - p) {
+                    let next = nl + 1
+                    if sdf {
+                        if next + 4 <= readEnd, next.loadUnaligned(as: UInt32.self) == 0x2424_2424 {
+                            if let eol = memchr(next, 0x0A, readEnd - next) {
+                                local.append(offset + (UnsafeMutableRawPointer(eol) + 1 - base))
+                            } else {
+                                local.append(min(size, offset + (next + 4 - base)))
+                            }
+                        }
+                    } else {
+                        local.append(offset + (next - base))
+                    }
+                    p = next
+                }
+                offset += want
+                if let progress { progress(Double(done.add(want)) / Double(size)) }
+            }
+            lock.lock(); perWorker[w] = local; lock.unlock()
+        }
+        if cancelled.value { throw ScanError.cancelled }
+
+        var ends = perWorker.flatMap { $0 }
+        // A trailing record without a terminator ($$$$ or newline).
+        let last = ends.last ?? 0
+        if last < size {
+            let tailLength = size - last
+            if !sdf {
+                ends.append(size)
+            } else {
+                var tail = [UInt8](repeating: 0, count: min(tailLength, 1 << 16))
+                let got = pread(fd, &tail, tail.count, off_t(last))
+                let hasText = got > 0 && tail[0..<got].contains { !($0 == 0x20 || $0 == 0x0A || $0 == 0x0D || $0 == 0x09) }
+                if hasText || tailLength > tail.count { ends.append(size) }
+            }
+        }
+        return ends
     }
 
     private static func scanTagLine(_ line: UnsafeMutablePointer<UInt8>, _ length: Int, into tags: inout Set<String>) {
