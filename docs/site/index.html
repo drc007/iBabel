@@ -136,7 +136,7 @@ brew install open-babel</code></pre>
       <li>If the SD file already has molecular-weight or logP fields (MW, MWt, MolWt, Mol Weight, molecular weight…; logP, cLogP, XLogP, AlogP, SlogP…), they are offered and chosen automatically. Otherwise Open Babel calculates the values.</li>
       <li>Records are visited in random order and the first ones inside the ranges are kept. The result is a true random sample of the molecules that pass, and values are only calculated for the records checked, not the whole file. From the 8 GB ChEMBL 37 file (2.9 million records), 1,000 molecules take about 2 seconds and 50,000 about 12 seconds.</li>
       <li>A progress bar shows the estimated time left and a Cancel button. Cancelling writes nothing. If a narrow range would take more than ten minutes, iBabel asks before carrying on.</li>
-      <li>Selected records are copied unchanged, and calculated values are added as new <code>MW</code> and <code>logP</code> fields (for SMILES, appended to the title). The seed is shown, so the same selection can be repeated.</li>
+      <li>Selected records are copied unchanged, and calculated values are added as new <code>MW</code> and <code>logP</code> fields (for SMILES, appended to the title). The seed is shown, so the same selection can be repeated. The output is named after the input and the sample size, for example <code>chembl_37_random_1000.sdf</code>.</li>
     </ul>
     <h3>File utilities</h3>
     <p>Count lines and records, show the first lines, list SD field names, and split large files into pieces. These read the file directly and are very fast:</p>

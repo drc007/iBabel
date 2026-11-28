@@ -24,6 +24,7 @@
   Open Babel, which are added to the output. It visits records in a seeded random order, so
   values are only calculated for the records checked (1,000 from ChEMBL 37's 2.9 M in about
   2 s). It shows the estimated time left with Cancel, and asks before runs over 10 minutes.
+  The output is named with the sample size (`file_random_100.sdf`).
 - **Viewer:** record count updates after filter, remove and delete; native record index
   for SD/SMILES; 2D/3D; property and SMARTS filters; export; PubChem name lists; Ketcher editing, whose default action copies the drawing to the SMARTS filter (explicit H removed) rather than editing the record.
 - **Seeker:** UniChem v1 API, CIR, new ChEMBL source, RCSB Search API v2 and Data API, in-app 3D.

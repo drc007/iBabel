@@ -393,6 +393,35 @@ final class RandomSelectionTests: XCTestCase {
             + fields.map { "> <\($0.0)>\n\($0.1)\n\n" }.joined() + "$$$$\n"
     }
 
+    func testOutputNameIncludesSampleSize() {
+        let path = ToolsViewModel.randomOutputPath
+        XCTAssertEqual(path(URL(fileURLWithPath: "/d/chembl_37.sdf"), "100"), "/d/chembl_37_random_100.sdf")
+        XCTAssertEqual(path(URL(fileURLWithPath: "/d/set.smi"), " 50 "), "/d/set_random_50.smi")
+        XCTAssertEqual(path(URL(fileURLWithPath: "/d/set.sdf"), ""), "/d/set_random.sdf")
+        XCTAssertEqual(path(URL(fileURLWithPath: "/d/set.sdf"), "abc"), "/d/set_random.sdf")
+        XCTAssertEqual(path(URL(fileURLWithPath: "/d/set.sdf"), "0"), "/d/set_random.sdf")
+        XCTAssertEqual(path(URL(fileURLWithPath: "/d/set"), "10"), "/d/set_random_10.sdf")
+    }
+
+    @MainActor
+    func testOutputNameFollowsSampleSizeUntilEdited() throws {
+        let input = try tempDir().appendingPathComponent("lib.sdf")
+        try record("a", [("MW", "200")]).write(to: input, atomically: true, encoding: .utf8)
+        let m = ToolsViewModel()
+        m.selected = .randomSelection
+        m.settings.sampleSize = "100"
+        m.settings.inputPath = input.path
+        m.inputChosen(input)
+        let dir = input.deletingLastPathComponent().path
+        XCTAssertEqual(m.settings.outputPath, dir + "/lib_random_100.sdf")
+        m.settings.sampleSize = "250"; m.sampleSizeChanged()
+        XCTAssertEqual(m.settings.outputPath, dir + "/lib_random_250.sdf")
+        m.settings.outputPath = "/elsewhere/mine.sdf"
+        m.settings.sampleSize = "5"; m.sampleSizeChanged()
+        m.inputChosen(input)
+        XCTAssertEqual(m.settings.outputPath, "/elsewhere/mine.sdf")
+    }
+
     func testFieldNameAliases() {
         let mwNames = ["MW", "MW.", "MWt", "Mwt", "MolWt", "mol. wt.", "Mol Weight", "molecular weight", "Molecular_Weight"]
         let logPNames = ["XLogP", "cLogP", "ClogP", "LogP", "logp", "calc LogP", "AlogP", "MlogP", "eLogP", "SlogP"]

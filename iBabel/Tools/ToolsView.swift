@@ -35,8 +35,42 @@ final class ToolsViewModel: TaskViewModel {
         if !ffs.isEmpty { forcefields = ffs }
     }
 
+    /// The output path random selection filled in itself; it follows the sample size and
+    /// input until the user picks or types a different one.
+    private(set) var autoOutputPath: String?
+
+    /// `<input>_random_<N>.<ext>`, or `<input>_random.<ext>` while the size isn't a number.
+    nonisolated static func randomOutputPath(for input: URL, count: String) -> String {
+        let ext = input.pathExtension.isEmpty ? "sdf" : input.pathExtension
+        let base = input.deletingPathExtension().path
+        if let n = Int(count.trimmingCharacters(in: .whitespaces)), n > 0 {
+            return base + "_random_\(n)." + ext
+        }
+        return base + "_random." + ext
+    }
+
+    func resetOutput() {
+        settings.outputPath = ""
+        autoOutputPath = nil
+    }
+
+    func sampleSizeChanged() {
+        guard selected == .randomSelection, !settings.inputPath.isEmpty,
+              let auto = autoOutputPath, settings.outputPath == auto else { return }
+        settings.outputPath = Self.randomOutputPath(for: URL(fileURLWithPath: settings.inputPath),
+                                                    count: settings.sampleSize)
+        autoOutputPath = settings.outputPath
+    }
+
     func inputChosen(_ url: URL) {
-        if selected == .randomSelection { detectFields(url) }
+        if selected == .randomSelection {
+            detectFields(url)
+            if settings.outputPath.isEmpty || settings.outputPath == autoOutputPath {
+                settings.outputPath = Self.randomOutputPath(for: url, count: settings.sampleSize)
+                autoOutputPath = settings.outputPath
+            }
+            return
+        }
         guard settings.outputPath.isEmpty, let kind = selected else { return }
         let base = url.deletingPathExtension()
         switch kind {
@@ -46,9 +80,6 @@ final class ToolsViewModel: TaskViewModel {
             settings.outputPath = base.path + "_" + suffix(kind) + ".txt"
         case .tautomers:
             settings.outputPath = base.path + "_tautomers.smi"
-        case .randomSelection:
-            let ext = url.pathExtension.isEmpty ? "sdf" : url.pathExtension
-            settings.outputPath = base.path + "_random." + ext
         default: break
         }
     }
@@ -374,7 +405,8 @@ struct ToolsView: View {
                 Text("Choose a tool").foregroundStyle(.secondary)
             }
         }
-        .onChange(of: model.selected) { _ in model.clearResults(); model.settings.outputPath = "" }
+        .onChange(of: model.selected) { _ in model.clearResults(); model.resetOutput() }
+        .onChange(of: model.settings.sampleSize) { _ in model.sampleSizeChanged() }
         .task { await model.load() }
         #if DEBUG
         .task {
