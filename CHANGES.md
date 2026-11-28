@@ -25,6 +25,11 @@
   values are only calculated for the records checked (1,000 from ChEMBL 37's 2.9 M in about
   2 s). It shows the estimated time left with Cancel, and asks before runs over 10 minutes.
   The output is named with the sample size (`file_random_100.sdf`).
+  Duplicate check: InChIKeys from the file's own field or calculated by Open Babel in parallel
+  batches; every record gets a `duplicate` field (no/first/yes) and repeats get
+  `duplicate_of`; match on the full key or the connectivity block; optionally delete repeats,
+  keeping the first. 149 k records in 15 s (`obabel --unique`: 92 s). A hash table beats
+  sorting the keys (9.0 vs 10.8 ms; matching is under 0.1% of the run).
 - **Viewer:** record count updates after filter, remove and delete; native record index
   for SD/SMILES; 2D/3D; property and SMARTS filters; export; PubChem name lists; Ketcher editing, whose default action copies the drawing to the SMARTS filter (explicit H removed) rather than editing the record.
 - **Seeker:** UniChem v1 API, CIR, new ChEMBL source, RCSB Search API v2 and Data API, in-app 3D.

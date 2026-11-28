@@ -115,6 +115,8 @@ enum RandomSelection {
         var secondsLeft: Double?
         var examined = 0
         var accepted = 0
+        /// Records in the file, when the tool works through all of them.
+        var total = 0
     }
 
     struct Outcome: Sendable {
@@ -188,21 +190,10 @@ enum RandomSelection {
         let est = estimate(fileSize: fileSize(o.input), options: o)
         let indexStart = Date()
         progress(Progress(phase: .indexing, fraction: 0, secondsLeft: est.index + est.select))
-        // The scan runs on its own threads, so cancellation reaches it through a flag.
-        let stop = CancelFlag()
-        let ends: [Int]
-        do {
-            ends = try await withTaskCancellationHandler {
-            try await Task.detached(priority: .userInitiated) {
-                try FileScanner.recordEnds(o.input, sdf: o.sdf, progress: { f in
-                    let elapsed = Date().timeIntervalSince(indexStart)
-                    let left = f > 0.02 ? elapsed * (1 - f) / f : est.index * (1 - f)
-                    progress(Progress(phase: .indexing, fraction: f, secondsLeft: left + est.select))
-                }, isCancelled: { stop.isSet })
-            }.value
-            } onCancel: { stop.set() }
-        } catch FileScanner.ScanError.cancelled {
-            throw CancellationError()
+        let ends = try await indexRecords(o.input, sdf: o.sdf) { f in
+            let elapsed = Date().timeIntervalSince(indexStart)
+            let left = f > 0.02 ? elapsed * (1 - f) / f : est.index * (1 - f)
+            progress(Progress(phase: .indexing, fraction: f, secondsLeft: left + est.select))
         }
         try Task.checkCancellation()
         summary.indexSeconds = Date().timeIntervalSince(indexStart)
@@ -324,6 +315,24 @@ enum RandomSelection {
         return Outcome(selected: toWrite, summary: summary)
     }
 
+    /// Byte offsets of the end of each record (see `FileScanner.recordEnds`), cancellable.
+    static func indexRecords(_ url: URL, sdf: Bool,
+                             progress: @escaping @Sendable (Double) -> Void) async throws -> [Int] {
+        // The scan runs on its own threads, so cancellation reaches it through a flag.
+        let stop = CancelFlag()
+        do {
+            let ends = try await withTaskCancellationHandler {
+                try await Task.detached(priority: .userInitiated) {
+                    try FileScanner.recordEnds(url, sdf: sdf, progress: progress, isCancelled: { stop.isSet })
+                }.value
+            } onCancel: { stop.set() }
+            try Task.checkCancellation()
+            return ends
+        } catch FileScanner.ScanError.cancelled {
+            throw CancellationError()
+        }
+    }
+
     final class CancelFlag: @unchecked Sendable {
         private var flag = false
         private let lock = NSLock()
@@ -415,43 +424,14 @@ enum RandomSelection {
         }
 
         if !toCalculate.isEmpty, let obabel = o.obabel {
-            try Task.checkCancellation()
-            // Each record goes in with its slot number as the title, so the text output
-            // ("slot MW logP" per line) can be matched back even when Open Babel skips one.
-            // If Open Babel crashes on a record, that record is marked unreadable and the
-            // rest of the batch is run again.
-            let descriptors = o.calculated.map(\.descriptor)
-            let args = [o.sdf ? "-isdf" : "-ismi", "-", "-e", "-otxt", "--append", descriptors.joined(separator: " ")]
-            var seen = Set<Int>()
-            var pending = toCalculate
-            while !pending.isEmpty {
-                try Task.checkCancellation()
-                var input = ""
-                for (slot, text) in pending {
-                    input += o.sdf ? withTitle(text, String(slot)) : smilesWithTitle(text, String(slot))
+            let values = try await calculate(toCalculate, descriptors: o.calculated.map(\.descriptor),
+                                             sdf: o.sdf, obabel: obabel)
+            for (slot, _) in toCalculate {
+                guard let v = values[slot] else { results[slot].status = .unreadable; continue }
+                for (i, p) in o.calculated.enumerated() {
+                    if let d = Double(v[i]), d.isFinite { results[slot].values[p] = d; results[slot].calculated[p] = v[i] }
                 }
-                let result = try await ProcessRunner.run(obabel, args, stdin: Data(input.utf8))
-                try Task.checkCancellation()
-                var lastSeenPosition = -1
-                let position = Dictionary(uniqueKeysWithValues: pending.enumerated().map { ($1.slot, $0) })
-                for line in result.output.split(separator: "\n") {
-                    let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
-                    guard parts.count == descriptors.count + 1, let slot = Int(parts[0]),
-                          let pos = position[slot], !seen.contains(slot) else { continue }
-                    seen.insert(slot)
-                    lastSeenPosition = max(lastSeenPosition, pos)
-                    for (i, p) in o.calculated.enumerated() {
-                        let s = String(parts[i + 1])
-                        if let v = Double(s), v.isFinite { results[slot].values[p] = v; results[slot].calculated[p] = s }
-                    }
-                }
-                guard result.crashed || !result.succeeded, lastSeenPosition + 1 < pending.count else { break }
-                // Skip the record after the last one processed (the one it stopped on) and retry the rest.
-                pending = Array(pending[(lastSeenPosition + 2)...])
-            }
-            for (slot, _) in toCalculate where !seen.contains(slot) { results[slot].status = .unreadable }
-            for (slot, _) in toCalculate where seen.contains(slot) && results[slot].calculated.count < o.calculated.count {
-                results[slot].status = .missing
+                if results[slot].calculated.count < o.calculated.count { results[slot].status = .missing }
             }
         }
 
@@ -460,6 +440,42 @@ enum RandomSelection {
             else if let r = o.logPRange, let v = results[i].values[.logP], !r.contains(v) { results[i].status = .outsideLogP }
         }
         return results
+    }
+
+    /// Runs Open Babel's text output with `--append <descriptors>` over the given records and
+    /// returns each record's values by slot. Each record goes in with its slot number as the
+    /// title, so the output ("slot value value…" per line) can be matched back even when Open
+    /// Babel skips one. If Open Babel crashes on a record, that record is left out and the rest
+    /// are run again. Records missing from the result could not be read.
+    static func calculate(_ items: [(slot: Int, text: String)], descriptors: [String], sdf: Bool,
+                          obabel: URL) async throws -> [Int: [String]] {
+        let args = [sdf ? "-isdf" : "-ismi", "-", "-e", "-otxt", "--append", descriptors.joined(separator: " ")]
+        var values: [Int: [String]] = [:]
+        var seen = Set<Int>()
+        var pending = items
+        while !pending.isEmpty {
+            try Task.checkCancellation()
+            var input = ""
+            for (slot, text) in pending {
+                input += sdf ? withTitle(text, String(slot)) : smilesWithTitle(text, String(slot))
+            }
+            let result = try await ProcessRunner.run(obabel, args, stdin: Data(input.utf8))
+            try Task.checkCancellation()
+            var lastSeenPosition = -1
+            let position = Dictionary(uniqueKeysWithValues: pending.enumerated().map { ($1.slot, $0) })
+            for line in result.output.split(separator: "\n") {
+                let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\r" })
+                guard let first = parts.first, let slot = Int(first), let pos = position[slot],
+                      !seen.contains(slot) else { continue }
+                seen.insert(slot)
+                lastSeenPosition = max(lastSeenPosition, pos)
+                if parts.count == descriptors.count + 1 { values[slot] = parts.dropFirst().map(String.init) }
+            }
+            guard result.crashed || !result.succeeded, lastSeenPosition + 1 < pending.count else { break }
+            // Skip the record after the last one processed (the one it stopped on) and retry the rest.
+            pending = Array(pending[(lastSeenPosition + 2)...])
+        }
+        return values
     }
 
     /// Writes the selected records, adding calculated values. Writes to a temporary file

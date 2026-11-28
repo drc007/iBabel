@@ -29,14 +29,15 @@ final class ToolsViewModel: TaskViewModel {
     @Published var sampleProgress: RandomSelection.Progress?
     @Published var sampleSecondsLeft: Double?
     @Published var sampleEstimateTime = Date()
+    @Published var duplicateRows: [DuplicateCheck.Duplicate] = []
 
     func load() async {
         let ffs = await OpenBabel.plugins("forcefields").map(\.id)
         if !ffs.isEmpty { forcefields = ffs }
     }
 
-    /// The output path random selection filled in itself; it follows the sample size and
-    /// input until the user picks or types a different one.
+    /// The output path random selection / duplicate check filled in itself; it follows the
+    /// options and input until the user picks or types a different one.
     private(set) var autoOutputPath: String?
 
     /// `<input>_random_<N>.<ext>`, or `<input>_random.<ext>` while the size isn't a number.
@@ -49,25 +50,39 @@ final class ToolsViewModel: TaskViewModel {
         return base + "_random." + ext
     }
 
+    /// `<input>_duplicates.<ext>` when marking, `<input>_unique.<ext>` when removing duplicates.
+    nonisolated static func duplicatesOutputPath(for input: URL, delete: Bool) -> String {
+        let ext = input.pathExtension.isEmpty ? "sdf" : input.pathExtension
+        return input.deletingPathExtension().path + (delete ? "_unique." : "_duplicates.") + ext
+    }
+
+    private func autoPath(for url: URL) -> String? {
+        switch selected {
+        case .randomSelection: return Self.randomOutputPath(for: url, count: settings.sampleSize)
+        case .duplicates: return Self.duplicatesOutputPath(for: url, delete: settings.deleteDuplicates)
+        default: return nil
+        }
+    }
+
     func resetOutput() {
         settings.outputPath = ""
         autoOutputPath = nil
     }
 
+    /// Called when an option that is part of the automatic output name changes.
     func sampleSizeChanged() {
-        guard selected == .randomSelection, !settings.inputPath.isEmpty,
-              let auto = autoOutputPath, settings.outputPath == auto else { return }
-        settings.outputPath = Self.randomOutputPath(for: URL(fileURLWithPath: settings.inputPath),
-                                                    count: settings.sampleSize)
-        autoOutputPath = settings.outputPath
+        guard !settings.inputPath.isEmpty, let auto = autoOutputPath, settings.outputPath == auto,
+              let path = autoPath(for: URL(fileURLWithPath: settings.inputPath)) else { return }
+        settings.outputPath = path
+        autoOutputPath = path
     }
 
     func inputChosen(_ url: URL) {
-        if selected == .randomSelection {
+        if let path = autoPath(for: url) {
             detectFields(url)
             if settings.outputPath.isEmpty || settings.outputPath == autoOutputPath {
-                settings.outputPath = Self.randomOutputPath(for: url, count: settings.sampleSize)
-                autoOutputPath = settings.outputPath
+                settings.outputPath = path
+                autoOutputPath = path
             }
             return
         }
@@ -103,11 +118,12 @@ final class ToolsViewModel: TaskViewModel {
 
     func clearResults() {
         textOutput = ""; propertyRows = []; energyRows = []; distanceRows = []
-        sampleRows = []; sampleProgress = nil; sampleSecondsLeft = nil
+        sampleRows = []; sampleProgress = nil; sampleSecondsLeft = nil; duplicateRows = []
     }
 
     func run() {
         if selected == .randomSelection { randomSelection(); return }
+        if selected == .duplicates { duplicateCheck(); return }
         guard let kind = selected, Alerts.requireObabel() else { return }
         let s = settings
         let cmd: (tool: String, args: [String], stdoutToFile: Bool)
@@ -195,6 +211,7 @@ final class ToolsViewModel: TaskViewModel {
         sampleFields = []
         settings.mwSource = .calculate
         settings.logPSource = .calculate
+        settings.dupKeySource = .calculate
         guard (try? RandomSelection.isSDF(url)) == true else { return }
         Task {
             let tags = (try? await Task.detached { try FileScanner.sdTags(url, limitBytes: 5 << 20) }.value) ?? []
@@ -202,6 +219,7 @@ final class ToolsViewModel: TaskViewModel {
             self.sampleFields = tags
             if let f = RandomSelection.matchingFields(tags, for: .mw).first { self.settings.mwSource = .field(f) }
             if let f = RandomSelection.matchingFields(tags, for: .logP).first { self.settings.logPSource = .field(f) }
+            if let f = DuplicateCheck.matchingFields(tags).first { self.settings.dupKeySource = .field(f) }
         }
     }
 
@@ -291,6 +309,82 @@ final class ToolsViewModel: TaskViewModel {
         sampleProgress = nil
         textOutput = examined > 0 ? "Cancelled after examining \(examined.formatted()) records. No file was written."
                                   : "Cancelled while indexing the file. No file was written."
+    }
+
+    // MARK: Duplicate check
+
+    func duplicateCheck() {
+        let s = settings
+        let options: DuplicateCheck.Options
+        do {
+            guard !s.inputPath.isEmpty else { throw ToolSettings.BuildError.missing("an input file") }
+            guard !s.outputPath.isEmpty else { throw ToolSettings.BuildError.missing("an output file") }
+            let input = URL(fileURLWithPath: s.inputPath)
+            guard input.standardizedFileURL != URL(fileURLWithPath: s.outputPath).standardizedFileURL else {
+                throw ToolSettings.BuildError.missing("an output file different from the input")
+            }
+            let sdf = try RandomSelection.isSDF(input)
+            options = DuplicateCheck.Options(
+                input: input, output: URL(fileURLWithPath: s.outputPath), sdf: sdf,
+                keySource: sdf ? s.dupKeySource : .calculate, match: s.dupMatch,
+                deleteDuplicates: s.deleteDuplicates, existingFields: sampleFields, obabel: OpenBabel.obabelURL)
+        } catch {
+            status = error.localizedDescription; return
+        }
+        if options.keySource == .calculate && !Alerts.requireObabel() { return }
+
+        clearResults()
+        let est = DuplicateCheck.estimate(fileSize: RandomSelection.fileSize(options.input), records: nil, options: options)
+        appendLog("Duplicate check of \(options.input.lastPathComponent) by \(options.match == .full ? "full InChIKey" : "InChIKey connectivity block"). "
+                  + "Estimated ≈ \(Self.duration(est)).")
+        sampleProgress = RandomSelection.Progress(phase: .indexing, fraction: 0, secondsLeft: est)
+        sampleSecondsLeft = est
+        sampleEstimateTime = Date()
+
+        perform("Checking") {
+            do {
+                let outcome = try await DuplicateCheck.run(options) { p in
+                    Task { @MainActor in self.showProgress(p) }
+                }
+                self.sampleProgress = nil
+                self.duplicateRows = outcome.duplicates
+                #if DEBUG
+                FileHandle.standardError.write(Data("DONE \(Date().timeIntervalSince1970)\n".utf8))
+                #endif
+                self.textOutput = self.duplicateSummary(outcome.summary, options: options)
+                let d = outcome.summary.duplicates
+                self.status = d == 0 ? "No duplicates found"
+                    : "\(d.formatted()) duplicate\(d == 1 ? "" : "s") " + (options.deleteDuplicates ? "removed" : "marked")
+            } catch is CancellationError {
+                let checked = self.sampleProgress?.examined ?? 0
+                self.sampleProgress = nil
+                self.textOutput = checked > 0 ? "Cancelled after checking \(checked.formatted()) records. No file was written."
+                                              : "Cancelled while indexing the file. No file was written."
+                throw CancellationError()
+            }
+        }
+    }
+
+    private func duplicateSummary(_ s: DuplicateCheck.Summary, options o: DuplicateCheck.Options) -> String {
+        func secs(_ t: Double) -> String { String(format: "%.1f s", t) }
+        let source: String
+        switch o.keySource {
+        case .calculate: source = "calculated by Open Babel, saved as <\(o.keyField)>"
+        case .field(let f): source = "from field <\(f)>" + (s.keysCalculated > 0 ? "; \(s.keysCalculated.formatted()) missing or invalid, calculated and saved as <\(o.keyField)>" : "")
+        }
+        var lines = [
+            "\(s.written.formatted()) records written to \(o.output.path)" + (o.deleteDuplicates ? " (duplicates removed, first occurrences kept)" : ""),
+            "Records in file:     \(s.records.formatted())  (indexed in \(secs(s.indexSeconds)))",
+            "InChIKeys:           \(source)  (\(secs(s.keySeconds)))",
+            "Matched on:          \(o.match.rawValue)  (hash table, \(String(format: "%.0f", s.matchSeconds * 1000)) ms)",
+            "Unique structures:   \(s.unique.formatted())",
+            "Duplicated structures: \(s.groups.formatted())  (marked first)",
+            "Duplicate records:   \(s.duplicates.formatted())  (marked yes" + (o.deleteDuplicates ? ", removed)" : ")"),
+        ]
+        if s.noKey > 0 { lines.append("No InChIKey (unreadable or empty): \(s.noKey.formatted())  (marked no key)") }
+        lines.append("Written in \(secs(s.writeSeconds)). Every record has a <duplicate> field (no, first, yes); repeats also have <duplicate_of>.")
+        if s.duplicates > DuplicateCheck.rowLimit { lines.append("The table shows the first \(DuplicateCheck.rowLimit.formatted()) duplicates.") }
+        return lines.joined(separator: "\n")
     }
 
     private func showProgress(_ p: RandomSelection.Progress) {
@@ -407,13 +501,14 @@ struct ToolsView: View {
         }
         .onChange(of: model.selected) { _ in model.clearResults(); model.resetOutput() }
         .onChange(of: model.settings.sampleSize) { _ in model.sampleSizeChanged() }
+        .onChange(of: model.settings.deleteDuplicates) { _ in model.sampleSizeChanged() }
         .task { await model.load() }
         #if DEBUG
         .task {
             // IBABEL_TOOLS="<tool name>|<input>" selects a tool and runs it (screenshots).
             let parts = (ProcessInfo.processInfo.environment["IBABEL_TOOLS"] ?? "").components(separatedBy: "|")
             // An optional third part sets the output file; IBABEL_RANDOM="n|mwMin|mwMax|logPMin|logPMax|seed"
-            // sets the random-selection options.
+            // sets the random-selection options; IBABEL_DUP="full|connectivity" + "|mark|delete" the duplicate check.
             guard parts.count >= 2, let kind = ToolKind.allCases.first(where: { $0.rawValue.hasPrefix(parts[0]) }) else { return }
             model.selected = kind
             try? await Task.sleep(nanoseconds: 400_000_000)
@@ -428,7 +523,12 @@ struct ToolsView: View {
                 model.settings.logPMin = r[3]; model.settings.logPMax = r[4]
                 model.settings.seed = r[5]
             }
-            if kind == .randomSelection { try? await Task.sleep(nanoseconds: 500_000_000) }   // field detection
+            let d = (ProcessInfo.processInfo.environment["IBABEL_DUP"] ?? "").components(separatedBy: "|")
+            if kind == .duplicates, d.count == 2 {
+                model.settings.dupMatch = d[0] == "connectivity" ? .connectivity : .full
+                model.settings.deleteDuplicates = d[1] == "delete"
+            }
+            if kind == .randomSelection || kind == .duplicates { try? await Task.sleep(nanoseconds: 500_000_000) }   // field detection
             model.run()
         }
         #endif
@@ -456,7 +556,7 @@ extension ToolsView {
     @ViewBuilder private var sidebarSections: some View {
         Section("Open Babel operations") { ForEach(ToolKind.obabelOps) { row($0) } }
         Section("Open Babel programs") { ForEach(ToolKind.programs) { row($0) } }
-        Section("Utilities") { row(.fileUtilities); row(.randomSelection) }
+        Section("Utilities") { row(.fileUtilities); row(.randomSelection); row(.duplicates) }
     }
 
     @ViewBuilder private func row(_ kind: ToolKind) -> some View {
@@ -495,15 +595,16 @@ struct ToolDetail: View {
             }
             Divider()
             form
-            if kind == .randomSelection, model.isRunning, let p = model.sampleProgress {
+            let tracked = kind == .randomSelection || kind == .duplicates
+            if tracked, model.isRunning, let p = model.sampleProgress {
                 SelectionProgressRow(progress: p, secondsLeft: model.sampleSecondsLeft, estimatedAt: model.sampleEstimateTime,
-                                     total: Int(model.settings.sampleSize) ?? 0) {
+                                     total: Int(model.settings.sampleSize) ?? 0, duplicates: kind == .duplicates) {
                     model.cancel()
                 }
             }
             if kind != .fileUtilities {
-                RunBar(model: model, title: kind == .randomSelection ? "Select" : "Run",
-                       showsCancel: kind != .randomSelection || model.sampleProgress == nil) { model.run() }
+                RunBar(model: model, title: kind == .randomSelection ? "Select" : (kind == .duplicates ? "Check" : "Run"),
+                       showsCancel: !tracked || model.sampleProgress == nil) { model.run() }
             } else {
                 HStack { Spacer(); if model.isRunning { ProgressView().controlSize(.small) }; Text(model.status).foregroundStyle(.secondary) }
             }
@@ -683,6 +784,9 @@ struct ToolDetail: View {
         case .randomSelection:
             randomSelectionForm
 
+        case .duplicates:
+            duplicatesForm
+
         case .fileUtilities:
             HStack {
                 Button("Count lines and records") { model.countFile() }
@@ -721,6 +825,44 @@ struct ToolDetail: View {
                      property: .logP, smiles: isSmiles)
         }
         Text("Reads SD and SMILES files directly, so multi-gigabyte files are fine. Records are visited in random order and the first that pass the ranges are kept, so values are only calculated for the records checked, not the whole file. Calculated values are added to the output as new fields (SMILES: appended to the title). Leave a limit empty for no limit.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var duplicatesForm: some View {
+        let s = $model.settings
+        let isSmiles = (try? RandomSelection.isSDF(URL(fileURLWithPath: model.settings.inputPath))) == false
+        let matches = DuplicateCheck.matchingFields(model.sampleFields)
+        let others = model.sampleFields.filter { !matches.contains($0) }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("InChIKey").frame(width: 90, alignment: .trailing)
+                Picker("", selection: s.dupKeySource) {
+                    Text("Calculate with Open Babel").tag(DuplicateCheck.KeySource.calculate)
+                    if !isSmiles && !matches.isEmpty {
+                        Divider()
+                        ForEach(matches, id: \.self) { Text("Field <\($0)>").tag(DuplicateCheck.KeySource.field($0)) }
+                    }
+                    if !isSmiles && !others.isEmpty {
+                        Divider()
+                        ForEach(others, id: \.self) { Text("Field <\($0)>").tag(DuplicateCheck.KeySource.field($0)) }
+                    }
+                }
+                .labelsHidden().frame(width: 330, alignment: .leading)
+            }
+            HStack {
+                Text("Match on").frame(width: 90, alignment: .trailing)
+                Picker("", selection: s.dupMatch) {
+                    ForEach(DuplicateCheck.Match.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .labelsHidden().frame(width: 330, alignment: .leading)
+                .help("Connectivity compares only the first block of the InChIKey, so stereoisomers, isotopes and protonation states count as duplicates.")
+            }
+            HStack {
+                Text("").frame(width: 90)
+                Toggle("Delete duplicates, keeping the first occurrence", isOn: s.deleteDuplicates)
+            }
+        }
+        Text("Every record is written with a new “duplicate” field: no, first (the first of several copies) or yes, and repeats also get “duplicate_of” naming the first. Keys come from the chosen field when it holds a valid InChIKey; otherwise Open Babel calculates them and they are added as an InChIKey field (SMILES: appended to the title).")
             .font(.caption).foregroundStyle(.secondary)
     }
 
@@ -767,7 +909,24 @@ struct ToolDetail: View {
     }
 
     @ViewBuilder private var results: some View {
-        if kind == .randomSelection && !model.sampleRows.isEmpty {
+        if kind == .duplicates && (!model.duplicateRows.isEmpty || !model.textOutput.isEmpty) {
+            VStack(spacing: 6) {
+                if !model.duplicateRows.isEmpty {
+                    Table(model.duplicateRows) {
+                        TableColumn("Record") { Text("\($0.index + 1)").monospacedDigit() }.width(70)
+                        TableColumn("Title") { Text($0.title).textSelection(.enabled) }.width(min: 120, ideal: 200)
+                        TableColumn("InChIKey") { Text($0.key).font(.system(.body, design: .monospaced)).textSelection(.enabled) }
+                            .width(min: 200, ideal: 260)
+                        TableColumn("Duplicate of") {
+                            Text($0.firstTitle.isEmpty ? "record \($0.firstIndex + 1)" : "\($0.firstTitle) (record \($0.firstIndex + 1))")
+                                .textSelection(.enabled)
+                        }.width(min: 120, ideal: 240)
+                    }
+                    .frame(minHeight: 200)
+                }
+                LogView(text: model.textOutput).frame(height: 135)
+            }
+        } else if kind == .randomSelection && !model.sampleRows.isEmpty {
             VStack(spacing: 6) {
                 Table(model.sampleRows) {
                     TableColumn("Record") { Text("\($0.index + 1)").monospacedDigit() }.width(70)
@@ -831,12 +990,13 @@ extension ToolDetail {
     }
 }
 
-/// Progress bar, phase, estimated time left and Cancel for a random selection.
+/// Progress bar, phase, estimated time left and Cancel for random selection and duplicate check.
 struct SelectionProgressRow: View {
     let progress: RandomSelection.Progress
     let secondsLeft: Double?
     let estimatedAt: Date
     let total: Int
+    var duplicates = false
     let cancel: () -> Void
 
     var body: some View {
@@ -861,6 +1021,9 @@ struct SelectionProgressRow: View {
     private var phaseText: String {
         switch progress.phase {
         case .indexing: return "Indexing records… \(Int(progress.fraction * 100))%"
+        case .selecting where duplicates:
+            return "InChIKeys: \(progress.examined.formatted()) of \(progress.total.formatted()) records"
+        case .writing where duplicates: return "Writing…"
         case .selecting: return "Selecting: \(progress.accepted.formatted()) of \(total.formatted()) found, \(progress.examined.formatted()) checked"
         case .writing: return "Writing \(progress.accepted.formatted()) molecules…"
         }

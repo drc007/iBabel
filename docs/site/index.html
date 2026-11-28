@@ -138,6 +138,24 @@ brew install open-babel</code></pre>
       <li>A progress bar shows the estimated time left and a Cancel button. Cancelling writes nothing. If a narrow range would take more than ten minutes, iBabel asks before carrying on.</li>
       <li>Selected records are copied unchanged, and calculated values are added as new <code>MW</code> and <code>logP</code> fields (for SMILES, appended to the title). The seed is shown, so the same selection can be repeated. The output is named after the input and the sample size, for example <code>chembl_37_random_1000.sdf</code>.</li>
     </ul>
+    <h3>Duplicate check</h3>
+    <p>Merged vendor files and collections often hold the same structure more than once, under different IDs or as different conformers. Duplicate check compares InChIKeys and marks every record with a new <code>duplicate</code> field: <code>no</code>, <code>first</code> (the first of several copies) or <code>yes</code>. Repeats also get <code>duplicate_of</code>, naming the first copy and its record number.</p>
+    <ul class="features">
+      <li>If the SD file has an InChIKey field (InChIKey, StdInChIKey, Standard InChIKey…) it is used. Otherwise Open Babel calculates the keys in parallel, and they are saved in the output as an <code>InChIKey</code> field. Records whose field value is not a valid InChIKey get a calculated one.</li>
+      <li><em>Match on</em> the full InChIKey, or only its first block (connectivity), which also treats stereoisomers, isotopes and protonation states as duplicates.</li>
+      <li><em>Delete duplicates</em> writes only the first occurrence of each structure. Progress shows the estimated time left, and Cancel writes nothing.</li>
+    </ul>
+    <table>
+      <thead><tr><th>149,402-record 3D SD file (543 MB, 36 duplicates)</th><th class="num">Time</th></tr></thead>
+      <tbody>
+        <tr><td><code>obabel --unique</code> (removes duplicates, can’t mark them)</td><td class="num">92 s</td></tr>
+        <tr class="win"><td>iBabel duplicate check (keys calculated in parallel, records marked)</td><td class="num">15 s</td></tr>
+        <tr><td>Matching 149,402 keys: sorting</td><td class="num">10.8 ms</td></tr>
+        <tr class="win"><td>Matching 149,402 keys: hash table (used)</td><td class="num">9.0 ms</td></tr>
+        <tr><td>Matching 3 million keys: sorting / hash table</td><td class="num">285 / 229 ms</td></tr>
+      </tbody>
+    </table>
+    <p>Sorting the InChIKeys does not make it faster. A hash table finds duplicates in one pass and is slightly quicker than sorting, and either way matching takes milliseconds. Nearly all the time goes on calculating the keys, which is why iBabel runs Open Babel on several batches at once.</p>
     <h3>File utilities</h3>
     <p>Count lines and records, show the first lines, list SD field names, and split large files into pieces. These read the file directly and are very fast:</p>
     <table>
@@ -163,6 +181,10 @@ brew install open-babel</code></pre>
     <figure>
       <img src="images/tools-random.png" width="1150" height="820" alt="Random selection results: a table of the selected ChEMBL molecules with calculated MW and logP, and a summary">
       <figcaption>1,000 molecules with MW 150–600 and logP −1 to 5, picked from 2.9 million records. MW and logP were calculated by Open Babel and saved in the output.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/tools-duplicates.png" width="1150" height="820" alt="Duplicate check results: a table of duplicate records with their InChIKeys and the first occurrence of each, and a summary">
+      <figcaption>Duplicate check of 149,402 records in 15 seconds: 36 repeats of 35 structures, each marked with the record it duplicates.</figcaption>
     </figure>
   </div>
 </section>
@@ -237,7 +259,7 @@ brew install open-babel</code></pre>
       <li>Updated for Open Babel 3.2.1: new formats, current options, and tools rebuilt on today’s <code>obabel</code> operations.</li>
       <li>Open Babel runs in the background with progress and Cancel, so the window never freezes, and errors are reported instead of failing silently.</li>
       <li>The Ketcher editor replaces JSME, and drawn structures pass straight into searches and back. In Search it opens in a sheet only while you draw, and Browse file lists the whole file before a search.</li>
-      <li>New: fingerprint choice, similarity column, names-only search, Viewer record count and editing, ChEMBL, the UniChem and RCSB APIs, much faster file utilities, and random selection within an MW and logP range.</li>
+      <li>New: fingerprint choice, similarity column, names-only search, Viewer record count and editing, ChEMBL, the UniChem and RCSB APIs, much faster file utilities, random selection within an MW and logP range, and duplicate checking by InChIKey.</li>
     </ul>
     <h3>Known Open Babel issues</h3>
     <p class="muted">These are in Open Babel 3.2.1 itself, not iBabel. iBabel works around or reports them.</p>

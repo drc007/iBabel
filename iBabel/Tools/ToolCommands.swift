@@ -29,6 +29,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
     // native file utilities
     case fileUtilities = "File utilities"
     case randomSelection = "Random selection"
+    case duplicates = "Duplicate check"
 
     var id: String { rawValue }
 
@@ -52,6 +53,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
         case .probe: return "scope"
         case .fileUtilities: return "doc.text.magnifyingglass"
         case .randomSelection: return "dice"
+        case .duplicates: return "square.on.square"
         }
     }
 
@@ -73,6 +75,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
         case .probe: return "Interaction energy grid for an MMFF94 probe atom around a molecule."
         case .fileUtilities: return "Fast counts, first lines, SD field names and splitting for large files."
         case .randomSelection: return "Pick a random sample of an SD or SMILES file, optionally only molecules inside a molecular-weight and logP range."
+        case .duplicates: return "Find duplicate structures by InChIKey, mark them in a new duplicate field, and optionally remove them, keeping the first occurrence."
         }
     }
 
@@ -198,6 +201,11 @@ struct ToolSettings: Equatable {
     var logPSource = RandomSelection.Source.calculate
     var seed = ""
     var keepFileOrder = true
+
+    // Duplicate check
+    var dupKeySource = DuplicateCheck.KeySource.calculate
+    var dupMatch = DuplicateCheck.Match.full
+    var deleteDuplicates = false
 
     static let normalizations = ["No", "ZeroMean", "UnitStd", "ZeroMeanAndUnitStd"]
     static let accuracies = ["1", "2", "5", "10", "15", "20", "30", "36", "45", "60"]
@@ -340,7 +348,7 @@ struct ToolSettings: Equatable {
             a += [try require(probeType, "the probe atom type"), try require(probeCharge, "the probe charge"), inputPath]
             return ("obprobe", a, !outputPath.isEmpty)
 
-        case .fileUtilities, .randomSelection:
+        case .fileUtilities, .randomSelection, .duplicates:
             throw BuildError.missing("an action")
         }
     }

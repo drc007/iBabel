@@ -531,7 +531,7 @@ final class RandomSelectionTests: XCTestCase {
              "", "CC(=O)Oc1ccccc1C(=O)O aspirin", "not_a_smiles bad"].joined(separator: "\n")
             .write(to: smiles, atomically: true, encoding: .utf8)
         let sdf = dir.appendingPathComponent("in.sdf")
-        try await OpenBabel.runChecked([smiles.path, "-O", sdf.path, "-e"])
+        try await OpenBabel.runChecked([smiles.path, "-O", sdf.path, "-e", "--gen2D"])
 
         let o = RandomSelection.Options(input: sdf, output: dir.appendingPathComponent("out.sdf"), sdf: true, count: 10,
                                         mwRange: .init(min: 40, max: 200), logPRange: .init(min: -1, max: 5),
@@ -549,5 +549,185 @@ final class RandomSelectionTests: XCTestCase {
         XCTAssertEqual(smiResult.selected.count, 4)
         let lines = try String(contentsOf: s.output, encoding: .utf8).split(separator: "\n")
         XCTAssertEqual(lines.first?.hasPrefix("CCO ethanol 46.0"), true, "\(lines)")
+    }
+}
+
+final class DuplicateCheckTests: XCTestCase {
+    private func tempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ibabel-dup-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir
+    }
+
+    private func record(_ title: String, _ fields: [(String, String)]) -> String {
+        "\(title)\n  test\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n"
+            + fields.map { "> <\($0.0)>\n\($0.1)\n\n" }.joined() + "$$$$\n"
+    }
+
+    private func values(_ text: String, _ field: String) -> [String] {
+        text.components(separatedBy: "$$$$\n").dropLast().map { RandomSelection.sdValue($0, field: field) ?? "" }
+    }
+
+    let aspirin = "BSYNRYMUTXBXSQ-UHFFFAOYSA-N"
+    let lAla = "QNAYBMKLOCPYGJ-REOHCLBHSA-N"
+    let dAla = "QNAYBMKLOCPYGJ-UWTATZPHSA-N"
+
+    func testAliasesAndKeys() {
+        let names = ["InChIKey", "INCHIKEY", "inchi_key", "Standard InChIKey", "StdInChIKey", "InChIKey-Std"]
+        XCTAssertEqual(DuplicateCheck.matchingFields(names + ["InChI", "chembl_id", "SMILES"]), names)
+        XCTAssertNotNil(DuplicateCheck.Key(aspirin))
+        XCTAssertEqual(DuplicateCheck.Key(aspirin)?.text, aspirin)
+        XCTAssertEqual(DuplicateCheck.Key("ZZZZZZZZZZZZZZ-ZZZZZZZZZZ-Z")?.text, "ZZZZZZZZZZZZZZ-ZZZZZZZZZZ-Z")
+        for bad in ["", "InChI=1S/C2H6O", "BSYNRYMUTXBXSQ-UHFFFAOYSA", "bsynrymutxbxsq-uhfffaoysa-n",
+                    "BSYNRYMUTXBXSQ_UHFFFAOYSA-N", "BSYNRYMUTXBXS1-UHFFFAOYSA-N"] {
+            XCTAssertNil(DuplicateCheck.Key(bad), bad)
+        }
+        let l = DuplicateCheck.Key(lAla)!, d = DuplicateCheck.Key(dAla)!
+        XCTAssertNotEqual(l, d)
+        XCTAssertEqual(l.connectivity, d.connectivity)
+        XCTAssertNotEqual(l.connectivity, DuplicateCheck.Key(aspirin)!.connectivity)
+        // Ordering follows the text.
+        XCTAssertEqual(l < d, lAla < dAla)
+        XCTAssertEqual(DuplicateCheck.Key(aspirin)! < l, aspirin < lAla)
+    }
+
+    func testHashAndSortAgree() {
+        let k = [aspirin, nil, lAla, aspirin, dAla, lAla, nil, aspirin].map { $0.flatMap { DuplicateCheck.Key($0) } }
+        let expected: [Int32] = [0, -1, 2, 0, 4, 2, -1, 0]
+        XCTAssertEqual(DuplicateCheck.firstOccurrenceByHash(k), expected)
+        XCTAssertEqual(DuplicateCheck.firstOccurrenceBySort(k), expected)
+        let c = k.map { $0?.connectivity }
+        XCTAssertEqual(DuplicateCheck.firstOccurrenceByHash(c), [0, -1, 2, 0, 2, 2, -1, 0])
+        XCTAssertEqual(DuplicateCheck.firstOccurrenceBySort(c), [0, -1, 2, 0, 2, 2, -1, 0])
+    }
+
+    /// Times hash-table matching against sorting. Run with -O for meaningful numbers;
+    /// TEST_RUNNER_IBABEL_BENCH_KEYS=<file of "title key" lines> adds a real key set.
+    func testBenchmarkHashVersusSort() throws {
+        func time(_ keys: [DuplicateCheck.Key?], _ label: String) {
+            var t = Date()
+            let h = DuplicateCheck.firstOccurrenceByHash(keys)
+            let hash = Date().timeIntervalSince(t)
+            t = Date()
+            let s = DuplicateCheck.firstOccurrenceBySort(keys)
+            let sort = Date().timeIntervalSince(t)
+            XCTAssertEqual(h, s)
+            print(String(format: "BENCH %@ n=%d hash=%.1f ms sort=%.1f ms", label, keys.count, hash * 1000, sort * 1000))
+        }
+        var rng = RandomSelection.SplitMix64(seed: 42)
+        func randomKey() -> String {
+            let letters = (0 ..< 25).map { _ in Character(UnicodeScalar(UInt8(65 + rng.next() % 26))) }
+            var s = String(letters)
+            s.insert("-", at: s.index(s.startIndex, offsetBy: 14))
+            s.insert("-", at: s.index(s.startIndex, offsetBy: 25))
+            return s
+        }
+        let n = 3_000_000
+        let pool = (0 ..< n * 7 / 10).map { _ in DuplicateCheck.Key(randomKey())! }   // about 30% repeats
+        let synthetic = (0 ..< n).map { i -> DuplicateCheck.Key? in i < pool.count ? pool[i] : pool[Int(rng.next() % UInt64(pool.count))] }
+        time(synthetic, "synthetic")
+        if let path = ProcessInfo.processInfo.environment["IBABEL_BENCH_KEYS"],
+           let text = try? String(contentsOfFile: path, encoding: .utf8) {
+            let real = text.split(separator: "\n").map { line in line.split(separator: " ").last.flatMap { DuplicateCheck.Key($0) } }
+            time(real, "real")
+        }
+    }
+
+    func testFieldModeMarksAndDeletes() async throws {
+        let dir = try tempDir()
+        let input = dir.appendingPathComponent("in.sdf")
+        try [record("A", [("InChIKey", aspirin)]), record("B", [("InChIKey", lAla)]),
+             record("C", [("InChIKey", aspirin)]), record("D", [("InChIKey", dAla)]),
+             record("E", [("InChIKey", aspirin)])].joined()
+            .write(to: input, atomically: true, encoding: .utf8)
+        var o = DuplicateCheck.Options(input: input, output: dir.appendingPathComponent("marked.sdf"), sdf: true,
+                                       keySource: .field("InChIKey"), existingFields: ["InChIKey"], workers: 2)
+        let marked = try await DuplicateCheck.run(o, progress: { _ in })
+        XCTAssertEqual(marked.summary.records, 5)
+        XCTAssertEqual(marked.summary.keysFromField, 5)
+        XCTAssertEqual(marked.summary.keysCalculated, 0)
+        XCTAssertEqual(marked.summary.unique, 3)
+        XCTAssertEqual(marked.summary.groups, 1)
+        XCTAssertEqual(marked.summary.duplicates, 2)
+        XCTAssertEqual(marked.duplicates.map(\.title), ["C", "E"])
+        XCTAssertEqual(marked.duplicates.map(\.firstIndex), [0, 0])
+        let text = try String(contentsOf: o.output, encoding: .utf8)
+        XCTAssertEqual(values(text, "duplicate"), ["first", "no", "yes", "no", "yes"])
+        XCTAssertEqual(values(text, "duplicate_of"), ["", "", "A (record 1)", "", "A (record 1)"])
+        XCTAssertFalse(text.contains("InChIKey_obabel"))
+        XCTAssertEqual(text.components(separatedBy: "<InChIKey>").count - 1, 5)
+
+        // Connectivity: D-alanine becomes a duplicate of L-alanine. Delete keeps first occurrences.
+        o.match = .connectivity
+        o.deleteDuplicates = true
+        o.output = dir.appendingPathComponent("unique.sdf")
+        let unique = try await DuplicateCheck.run(o, progress: { _ in })
+        XCTAssertEqual(unique.summary.duplicates, 3)
+        XCTAssertEqual(unique.summary.written, 2)
+        let u = try String(contentsOf: o.output, encoding: .utf8)
+        XCTAssertEqual(u.components(separatedBy: "$$$$\n").dropLast().map(RandomSelection.sdTitle), ["A", "B"])
+        XCTAssertEqual(values(u, "duplicate"), ["first", "first"])
+
+        // Re-checking a marked file replaces the old marks instead of adding more.
+        let again = DuplicateCheck.Options(input: dir.appendingPathComponent("marked.sdf"), output: dir.appendingPathComponent("again.sdf"),
+                                           sdf: true, keySource: .field("InChIKey"),
+                                           existingFields: ["InChIKey", "duplicate", "duplicate_of"], workers: 2)
+        _ = try await DuplicateCheck.run(again, progress: { _ in })
+        let a = try String(contentsOf: again.output, encoding: .utf8)
+        XCTAssertEqual(a.components(separatedBy: "<duplicate>").count - 1, 5)
+        XCTAssertEqual(values(a, "duplicate"), ["first", "no", "yes", "no", "yes"])
+    }
+
+    func testCalculatedKeys() async throws {
+        try XCTSkipUnless(OpenBabel.obabelURL != nil, "obabel not installed")
+        let dir = try tempDir()
+        let smiles = dir.appendingPathComponent("in.smi")
+        try ["CC(=O)Oc1ccccc1C(=O)O aspirin", "C[C@H](N)C(=O)O L-ala", "OC(=O)c1ccccc1OC(C)=O aspirin2",
+             "C[C@@H](N)C(=O)O D-ala", "not_a_smiles bad", "c1ccccc1 benzene"].joined(separator: "\n")
+            .write(to: smiles, atomically: true, encoding: .utf8)
+        var o = DuplicateCheck.Options(input: smiles, output: dir.appendingPathComponent("out.smi"), sdf: false,
+                                       obabel: OpenBabel.obabelURL, workers: 2)
+        let full = try await DuplicateCheck.run(o, progress: { _ in })
+        XCTAssertEqual(full.duplicates.map(\.title), ["aspirin2"])
+        XCTAssertEqual(full.duplicates.first?.key, aspirin)
+        XCTAssertEqual(full.summary.noKey, 1)
+        let lines = try String(contentsOf: o.output, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(lines.count, 6)
+        XCTAssertEqual(lines[0], "CC(=O)Oc1ccccc1C(=O)O aspirin \(aspirin) duplicate=first")
+        XCTAssertEqual(lines[2], "OC(=O)c1ccccc1OC(C)=O aspirin2 \(aspirin) duplicate=yes duplicate_of=record_1")
+        XCTAssertTrue(lines[4].hasSuffix("duplicate=no_key"), String(lines[4]))
+
+        o.match = .connectivity
+        let conn = try await DuplicateCheck.run(o, progress: { _ in })
+        XCTAssertEqual(conn.duplicates.map(\.title), ["aspirin2", "D-ala"])
+
+        // SD input: the calculated key is added as an InChIKey field.
+        let sdf = dir.appendingPathComponent("in.sdf")
+        _ = try await ProcessRunner.run(OpenBabel.obabelURL!, [smiles.path, "-O", sdf.path, "-e", "--gen2D"])
+        let s = DuplicateCheck.Options(input: sdf, output: dir.appendingPathComponent("out.sdf"), sdf: true,
+                                       obabel: OpenBabel.obabelURL, workers: 2)
+        let r = try await DuplicateCheck.run(s, progress: { _ in })
+        XCTAssertEqual(r.summary.duplicates, 1)
+        let text = try String(contentsOf: s.output, encoding: .utf8)
+        XCTAssertTrue(text.contains("> <InChIKey>\n\(aspirin)\n"))
+    }
+
+    func testCancelWritesNothing() async throws {
+        let dir = try tempDir()
+        let input = dir.appendingPathComponent("in.sdf")
+        try (0..<20_000).map { record("M\($0)", [("InChIKey", aspirin)]) }.joined()
+            .write(to: input, atomically: true, encoding: .utf8)
+        let o = DuplicateCheck.Options(input: input, output: dir.appendingPathComponent("out.sdf"), sdf: true,
+                                       keySource: .field("InChIKey"), workers: 2)
+        let task = Task { try await DuplicateCheck.run(o, progress: { _ in }) }
+        task.cancel()
+        do { _ = try await task.value; XCTFail("expected cancellation") } catch is CancellationError {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["in.sdf"])
+    }
+
+    func testOutputNames() {
+        XCTAssertEqual(ToolsViewModel.duplicatesOutputPath(for: URL(fileURLWithPath: "/d/lib.sdf"), delete: false), "/d/lib_duplicates.sdf")
+        XCTAssertEqual(ToolsViewModel.duplicatesOutputPath(for: URL(fileURLWithPath: "/d/lib.smi"), delete: true), "/d/lib_unique.smi")
     }
 }
