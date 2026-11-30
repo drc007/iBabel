@@ -146,6 +146,7 @@ brew install open-babel</code></pre>
       <li><em>Delete duplicates</em> writes only the first occurrence of each structure. Progress shows the estimated time left, and Cancel writes nothing.</li>
     </ul>
     <p>Compared with Open Babel’s <code>--unique</code> options on a 149,402-record 3D SD file (543 MB), each writing the result to a new SD file. Open Babel’s times are for one process; iBabel’s include indexing, calculating InChIKeys and writing the output.</p>
+    <div class="note"><p>All timings in this section were measured on a Mac Studio (2023) with an Apple M2 Ultra (24 cores: 16 performance, 8 efficiency), 192 GB of memory and the internal 2 TB SSD, running macOS 27.0.1 and Open Babel 3.2.1 (arm64). Each method ran on its own, reading from and writing to the internal SSD. iBabel’s speed depends on the number of cores; Open Babel’s <code>--unique</code> uses one.</p></div>
     <table>
       <thead><tr><th>Method</th><th>Compares</th><th class="num">Records kept</th><th class="num">Time</th></tr></thead>
       <tbody>
