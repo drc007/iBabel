@@ -162,23 +162,24 @@ brew install open-babel</code></pre>
       </tbody>
     </table>
     <p>iBabel gives the same result as the InChI and InChIKey options about five times faster, because it calculates keys for several batches at once. It also keeps every record and marks the duplicates instead of only removing them (deleting them takes the same 15 s). <code>--unique</code> can only remove duplicates, or with <code>~</code> write only the duplicates. The less strict comparisons disagree slightly with each other: canonical SMILES misses some duplicates that InChI finds, and ignoring charge merges protonation states.</p>
-    <p>The same comparison on a larger file: ChEMBL 37, 2,897,819 2D records (8 GB) with only a <code>chembl_id</code> field, so every InChIKey is calculated. ChEMBL already holds each structure once, so the strict comparisons find no duplicates; the looser ones find records that differ only in stereo, isotopes or protonation.</p>
+    <p>The same comparison on a larger file: ChEMBL 37, 2,897,819 2D records (8 GB) with only ID and name fields, so every InChIKey is calculated. ChEMBL already holds each structure once, so the strict comparisons find no duplicates in it. A second copy has 1,000 random records from the file added again at the end (2,898,819 records); every method that compares full structures finds exactly those 1,000 and keeps the same records as on the original.</p>
     <table>
-      <thead><tr><th>Method (ChEMBL 37)</th><th>Compares</th><th class="num">Records kept</th><th class="num">Time</th></tr></thead>
+      <thead><tr><th rowspan="2">Method (ChEMBL 37)</th><th rowspan="2">Compares</th><th class="num" colspan="2">With 1,000 copies added</th><th class="num" colspan="2">Original file</th></tr>
+      <tr><th class="num">Records kept</th><th class="num">Time</th><th class="num">Records kept</th><th class="num">Time</th></tr></thead>
       <tbody>
-        <tr><td><code>obabel --unique</code></td><td>InChI (default)</td><td class="num">2,897,819</td><td class="num">27.4 min</td></tr>
-        <tr><td><code>obabel --unique InChIKey</code></td><td>InChIKey</td><td class="num">2,897,819</td><td class="num">26.4 min</td></tr>
-        <tr><td><code>obabel --unique cansmi</code></td><td>Canonical SMILES</td><td class="num">2,897,771</td><td class="num">24.3 min</td></tr>
-        <tr><td><code>obabel --unique /nochg</code></td><td>InChI, ignoring charge and protonation</td><td class="num">2,897,652</td><td class="num">25.4 min</td></tr>
-        <tr class="win"><td>iBabel, Full InChIKey</td><td>InChIKey</td><td class="num">2,897,819</td><td class="num">6.5 min</td></tr>
-        <tr><td><code>obabel --unique /nostereo</code></td><td>InChI without stereo</td><td class="num">2,759,849</td><td class="num">25.2 min</td></tr>
-        <tr><td><code>obabel --unique /connect</code></td><td>InChI formula and connectivity</td><td class="num">2,749,713</td><td class="num">24.8 min</td></tr>
-        <tr><td><code>obabel --unique cansmiNS</code></td><td>Canonical SMILES without stereo or isotopes</td><td class="num">2,757,940</td><td class="num">23.5 min</td></tr>
-        <tr class="win"><td>iBabel, Connectivity</td><td>InChIKey first block</td><td class="num">2,756,581</td><td class="num">6.5 min</td></tr>
-        <tr><td><code>obabel --unique ~</code></td><td>InChI; writes only the duplicates (none)</td><td class="num">0</td><td class="num">15.0 min</td></tr>
+        <tr><td><code>obabel --unique</code></td><td>InChI (default)</td><td class="num">2,897,819</td><td class="num">28.1 min</td><td class="num">2,897,819</td><td class="num">27.4 min</td></tr>
+        <tr><td><code>obabel --unique InChIKey</code></td><td>InChIKey</td><td class="num">2,897,819</td><td class="num">27.3 min</td><td class="num">2,897,819</td><td class="num">26.4 min</td></tr>
+        <tr><td><code>obabel --unique cansmi</code></td><td>Canonical SMILES</td><td class="num">2,897,771</td><td class="num">25.5 min</td><td class="num">2,897,771</td><td class="num">24.3 min</td></tr>
+        <tr><td><code>obabel --unique /nochg</code></td><td>InChI, ignoring charge and protonation</td><td class="num">2,897,652</td><td class="num">27.1 min</td><td class="num">2,897,652</td><td class="num">25.4 min</td></tr>
+        <tr class="win"><td>iBabel, Full InChIKey</td><td>InChIKey</td><td class="num">2,897,819</td><td class="num">6.8 min</td><td class="num">2,897,819</td><td class="num">6.5 min</td></tr>
+        <tr><td><code>obabel --unique /nostereo</code></td><td>InChI without stereo</td><td class="num">2,759,849</td><td class="num">26.0 min</td><td class="num">2,759,849</td><td class="num">25.2 min</td></tr>
+        <tr><td><code>obabel --unique /connect</code></td><td>InChI formula and connectivity</td><td class="num">2,749,713</td><td class="num">26.1 min</td><td class="num">2,749,713</td><td class="num">24.8 min</td></tr>
+        <tr><td><code>obabel --unique cansmiNS</code></td><td>Canonical SMILES without stereo or isotopes</td><td class="num">2,757,940</td><td class="num">24.0 min</td><td class="num">2,757,940</td><td class="num">23.5 min</td></tr>
+        <tr class="win"><td>iBabel, Connectivity</td><td>InChIKey first block</td><td class="num">2,756,581</td><td class="num">6.6 min</td><td class="num">2,756,581</td><td class="num">6.5 min</td></tr>
+        <tr><td><code>obabel --unique ~</code></td><td>InChI; writes only the duplicates</td><td class="num">1,000</td><td class="num">15.0 min</td><td class="num">0</td><td class="num">15.0 min</td></tr>
       </tbody>
     </table>
-    <p>iBabel is about four times faster on this file. Canonical SMILES merges 48 records that InChI keeps apart, and ignoring charge merges 167.</p>
+    <p>iBabel is about four times faster on these files, and the extra 1,000 records add a few seconds to each method. The looser comparisons find records that differ only in stereo, isotopes or protonation, so the added copies don’t change their counts. Canonical SMILES merges 48 records that InChI keeps apart, and ignoring charge merges 167.</p>
     <table>
       <thead><tr><th>Finding duplicates among the keys</th><th class="num">Sorting</th><th class="num">Hash table</th></tr></thead>
       <tbody>
