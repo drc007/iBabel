@@ -30,6 +30,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
     case fileUtilities = "File utilities"
     case randomSelection = "Random selection"
     case duplicates = "Duplicate check"
+    case stripSalts = "Strip salts and solvents"
 
     var id: String { rawValue }
 
@@ -54,6 +55,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
         case .fileUtilities: return "doc.text.magnifyingglass"
         case .randomSelection: return "dice"
         case .duplicates: return "square.on.square"
+        case .stripSalts: return "drop.triangle"
         }
     }
 
@@ -76,6 +78,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
         case .fileUtilities: return "Fast counts, first lines, SD field names and splitting for large files."
         case .randomSelection: return "Pick a random sample of an SD or SMILES file, optionally only molecules inside a molecular-weight and logP range."
         case .duplicates: return "Find duplicate structures by InChIKey, mark them in a new duplicate field, and optionally remove them, keeping the first occurrence."
+        case .stripSalts: return "Write the parent molecule of each record: remove listed salts and solvents (exact matches only, never part of a molecule) and neutralise what is left, as in the ChEMBL Structure Pipeline."
         }
     }
 
@@ -206,6 +209,12 @@ struct ToolSettings: Equatable {
     var dupKeySource = DuplicateCheck.KeySource.calculate
     var dupMatch = DuplicateCheck.Match.full
     var deleteDuplicates = false
+
+    // Strip salts and solvents
+    var stripSalts = true
+    var stripSolvents = true
+    var neutralise = true
+    var addParentFields = true
 
     static let normalizations = ["No", "ZeroMean", "UnitStd", "ZeroMeanAndUnitStd"]
     static let accuracies = ["1", "2", "5", "10", "15", "20", "30", "36", "45", "60"]
@@ -348,7 +357,7 @@ struct ToolSettings: Equatable {
             a += [try require(probeType, "the probe atom type"), try require(probeCharge, "the probe charge"), inputPath]
             return ("obprobe", a, !outputPath.isEmpty)
 
-        case .fileUtilities, .randomSelection, .duplicates:
+        case .fileUtilities, .randomSelection, .duplicates, .stripSalts:
             throw BuildError.missing("an action")
         }
     }

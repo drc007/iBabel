@@ -731,3 +731,295 @@ final class DuplicateCheckTests: XCTestCase {
         XCTAssertEqual(ToolsViewModel.duplicatesOutputPath(for: URL(fileURLWithPath: "/d/lib.smi"), delete: true), "/d/lib_unique.smi")
     }
 }
+
+final class SaltStripperTests: XCTestCase {
+    private func tempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ibabel-strip-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir
+    }
+
+    private var obabel: URL { get throws {
+        guard let url = OpenBabel.obabelURL else { throw XCTSkip("obabel not installed") }
+        return url
+    } }
+
+    private func defaultLists() throws -> (URL, URL) {
+        let salts = try XCTUnwrap(SaltStripper.defaultListURL(.salts), "salts.smi missing from the app bundle")
+        let solvents = try XCTUnwrap(SaltStripper.defaultListURL(.solvents), "solvents.smi missing from the app bundle")
+        return (salts, solvents)
+    }
+
+    /// Canonical SMILES of each line's structure, for comparing outputs.
+    private func canonical(_ smiles: [String]) async throws -> [String] {
+        let input = smiles.enumerated().map { "\($1) \($0)\n" }.joined()
+        let r = try await ProcessRunner.run(try obabel, ["-ismi", "-", "-ocan"], stdin: Data(input.utf8))
+        return r.output.split(separator: "\n").map { String($0.split(whereSeparator: { $0 == "\t" || $0 == " " }).first ?? "") }
+    }
+
+    func testParseList() {
+        let text = "# comment\n\nAcetate\tCC(=O)O\nTwo words name\t[Na+].[Cl-]\nWater O\n  # indented comment\nCCO\n"
+        XCTAssertEqual(SaltStripper.parseList(text), [
+            .init(name: "Acetate", smiles: "CC(=O)O"), .init(name: "Two words name", smiles: "[Na+].[Cl-]"),
+            .init(name: "Water", smiles: "O"), .init(name: "CCO", smiles: "CCO")])
+    }
+
+    func testSignatures() {
+        XCTAssertEqual(SaltStripper.signature(ofInChI: "InChI=1S/C2H4O2/c1-2(3)4/h1H3,(H,3,4)"), "C2O2")
+        XCTAssertEqual(SaltStripper.signature(ofInChI: "InChI=1S/ClH/h1H"), "Cl")
+        XCTAssertEqual(SaltStripper.signature(ofInChI: "InChI=1S"), "")
+        XCTAssertEqual(SaltStripper.signature(ofInChI: "InChI=1S/C2H3O2.Na/c1-2(3)4;/h1H3,(H,3,4);"), "C2NaO2")
+        XCTAssertEqual(SaltStripper.signature(ofInChI: "InChI=1S/2ClH.Ca/h2*1H;"), "CaCl2")
+        XCTAssertEqual(SaltStripper.smilesInfo("CC(=O)[O-]").signature, "C2O2")
+        XCTAssertEqual(SaltStripper.smilesInfo("CC(=O)[O-]").net, -1)
+        XCTAssertEqual(SaltStripper.smilesInfo("[NH4+]").signature, "N")
+        XCTAssertEqual(SaltStripper.smilesInfo("Clc1ccc(Br)cc1").signature, "BrC6Cl")
+        XCTAssertEqual(SaltStripper.smilesInfo("[2H]O[2H]").signature, "O")
+        XCTAssertEqual(SaltStripper.smilesInfo("[H+]").signature, "")
+        let nitro = SaltStripper.smilesInfo("O=[N+]([O-])c1ccccc1")
+        XCTAssertEqual(nitro.net, 0)
+        XCTAssertEqual(nitro.absolute, 2)
+        XCTAssertEqual(SaltStripper.smilesInfo("[S-2]").net, -2)
+        XCTAssertEqual(SaltStripper.smilesInfo("[Mg++]").net, 2)
+    }
+
+    func testListKeysIgnoreChargeAndStereo() async throws {
+        let (salts, solvents) = try defaultLists()
+        let lists = try await SaltStripper.loadLists(salts: salts, solvents: solvents, obabel: try obabel)
+        XCTAssertGreaterThanOrEqual(lists.saltEntries, 166)
+        XCTAssertEqual(lists.solventEntries, 9)
+        XCTAssertEqual(lists.unreadable, [])
+        let probes = ["[Cl-]", "Cl", "CC(=O)[O-]", "[Na+]", "[NH4+]", "[O-][N+](=O)[O-]", "O[N+](=O)[O-]", "[H+]",
+                      "OC(=O)/C=C/C(=O)O", "OC(=O)/C=C\\C(=O)O", "[O-]S(=O)(=O)[O-]", "FB(F)F", "F[B-](F)(F)F", "CCO", "[OH2]",
+                      "CCCCO"]
+        let items = probes.enumerated().map { (slot: $0, text: "\($1) \($0)\n") }
+        let keys = try await SaltStripper.runBySlot(items, args: ["-ismi", "-", "-e"] + SaltStripper.keyArguments,
+                                                    obabel: try obabel, parse: SaltStripper.parseKeyLines)
+        let salt = probes.indices.map { keys[$0].flatMap { lists.salts[$0] } ?? "-" }
+        XCTAssertEqual(salt, ["Chloride", "Chloride", "Acetate", "Sodium", "Ammonium", "Nitrate", "Nitrate", "Proton",
+                              "Maleate and Fumarate", "Maleate and Fumarate", "Sulfate", "-", "Tetrafluoroboranuide", "-", "Water",
+                              "-"])
+        let solvent = probes.indices.map { keys[$0].flatMap { lists.solvents[$0] } ?? "-" }
+        XCTAssertEqual(solvent[13], "ETHANOL")
+        XCTAssertEqual(solvent[14], "WATER")
+        XCTAssertEqual(solvent[15], "-")
+    }
+
+    func testUnreadableListEntryIsReported() async throws {
+        let dir = try tempDir()
+        let list = dir.appendingPathComponent("salts.smi")
+        try "Chloride\tCl\nBroken\tC1CC(\nSodium\t[Na+]\n".write(to: list, atomically: true, encoding: .utf8)
+        let lists = try await SaltStripper.loadLists(salts: list, solvents: nil, obabel: try obabel)
+        XCTAssertEqual(Set(lists.salts.values), ["Chloride", "Sodium"])
+        XCTAssertEqual(lists.unreadable, ["Broken  C1CC("])
+    }
+
+    func testMolfileFragmentsAndRemoval() throws {
+        let record = """
+        sodium acetate
+          test
+
+          4  3  0  0  0  0  0  0  0  0999 V2000
+            0.0000    0.0000    0.0000 Na  0  0  0  0  0  0  0  0  0  0  0  0
+            1.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+            2.0000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+            1.0000    1.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+          2  3  1  0  0  0  0
+          2  4  1  0  0  0  0
+          3  2  1  0  0  0  0
+        M  CHG  2   1   1   3  -1
+        M  ISO  1   4  13
+        A    4
+        methyl
+        V    1 sodium
+        M  STY  1   1 SUP
+        M  END
+        > <ID>
+        X1
+
+        $$$$
+
+        """
+        let mol = try XCTUnwrap(SaltStripper.Molfile(record))
+        XCTAssertEqual(mol.fragmentCount, 2)
+        XCTAssertEqual(mol.fragment, [0, 1, 1, 1])
+        XCTAssertEqual(mol.charges, [1, 0, -1, 0])
+        XCTAssertEqual(mol.signature(ofFragment: 0), "Na")
+        XCTAssertEqual(mol.signature(ofFragment: 1), "C2O")
+        var dropped = false
+        let parent = mol.text(keeping: [false, true, true, true], dropped: &dropped)
+        XCTAssertTrue(dropped)   // the M  STY line can't be renumbered
+        let lines = parent.components(separatedBy: "\n")
+        XCTAssertEqual(lines[3], "  3  3  0  0  0  0  0  0  0  0999 V2000")
+        XCTAssertTrue(lines[4].hasSuffix("C   0  0  0  0  0  0  0  0  0  0  0  0"))
+        XCTAssertEqual(lines[7], "  1  2  1  0  0  0  0")
+        XCTAssertEqual(lines[9], "  2  1  1  0  0  0  0")
+        XCTAssertEqual(lines[10], "M  CHG  1   2  -1")
+        XCTAssertEqual(lines[11], "M  ISO  1   3  13")
+        XCTAssertEqual(lines[12], "A    3")
+        XCTAssertEqual(lines[13], "methyl")
+        XCTAssertEqual(lines[14], "M  END")
+        XCTAssertTrue(parent.hasSuffix("> <ID>\nX1\n\n$$$$\n"))
+        let reparsed = try XCTUnwrap(SaltStripper.Molfile(parent))
+        XCTAssertEqual(reparsed.fragmentCount, 1)
+        XCTAssertEqual(reparsed.charges, [0, -1, 0])
+
+        XCTAssertNil(SaltStripper.Molfile("x\n\n\n  0  0  0     0  0            999 V3000\nM  END\n$$$$\n"))
+    }
+
+    /// The cases from the ChEMBL rules, as SD (2D) and SMILES.
+    let cases: [(smiles: String, expected: String, status: String)] = [
+        ("CN1CCC[C@H]1c1cccnc1.Cl", "CN1CCC[C@H]1c1cccnc1", "stripped"),
+        ("CC(=O)[O-].[Na+]", "CC(=O)[O-].[Na+]", "all salts, kept"),
+        ("O=C(Nc1ccccc1)c1ccccc1.O.CCO", "O=C(Nc1ccccc1)c1ccccc1", "stripped"),
+        ("CC(=O)O.O", "CC(=O)O", "stripped"),
+        ("O=C(OCc1ccccc1)c1ccccc1", "O=C(OCc1ccccc1)c1ccccc1", "unchanged"),
+        ("CC(C)Cc1ccc(cc1)C(C)C(=O)[O-].[Na+]", "CC(C)Cc1ccc(cc1)C(C)C(=O)O", "stripped, neutralised"),
+        ("C[N+](C)(C)CC(=O)[O-]", "C[N+](C)(C)CC(=O)[O-]", "unchanged"),
+        ("O=[N+]([O-])c1ccccc1", "O=[N+]([O-])c1ccccc1", "unchanged"),
+        ("Nc1nc2ccccc2[nH]1.Cl.Cl", "Nc1nc2ccccc2[nH]1", "stripped"),
+        ("[O-][N+](=O)[O-].C[NH+]1CCCC1c1cccnc1", "CN1CCCC1c1cccnc1", "stripped, neutralised"),
+        ("C[N+](C)(C)c1ccccc1.[I-]", "C[N+](C)(C)c1ccccc1", "stripped"),
+        ("CS(C)=O.Oc1ccccc1", "Oc1ccccc1", "stripped"),
+        ("[NH3+]CC(=O)[O-]", "NCC(=O)O", "neutralised"),
+    ]
+
+    private func check(output: [String], statuses: [String]) async throws {
+        XCTAssertEqual(statuses, cases.map(\.status))
+        let got = try await canonical(output)
+        let want = try await canonical(cases.map(\.expected))
+        for (i, c) in cases.enumerated() { XCTAssertEqual(got[i], want[i], c.smiles) }
+    }
+
+    func testSDFParents() async throws {
+        let dir = try tempDir()
+        let smi = dir.appendingPathComponent("in.smi"), sdf = dir.appendingPathComponent("in.sdf")
+        try cases.enumerated().map { "\($1.smiles) m\($0)" }.joined(separator: "\n").write(to: smi, atomically: true, encoding: .utf8)
+        _ = try await ProcessRunner.run(try obabel, [smi.path, "-O", sdf.path, "--gen2D"])
+        let (salts, solvents) = try defaultLists()
+        let o = SaltStripper.Options(input: sdf, output: dir.appendingPathComponent("out.sdf"), sdf: true,
+                                     saltList: salts, solventList: solvents, obabel: try obabel, workers: 2)
+        let outcome = try await SaltStripper.run(o, progress: { _ in })
+        XCTAssertEqual(outcome.summary.records, cases.count)
+        XCTAssertEqual(outcome.summary.written, cases.count)
+        XCTAssertEqual(outcome.summary.neutraliseKept, 1)       // the betaine
+        XCTAssertEqual(outcome.summary.removed["Chloride"], 3)
+        let text = try String(contentsOf: o.output, encoding: .utf8)
+        let records = text.components(separatedBy: "$$$$\n").dropLast()
+        XCTAssertEqual(records.map(RandomSelection.sdTitle), cases.indices.map { "m\($0)" })
+        XCTAssertEqual(RandomSelection.sdValue(records[2], field: "removed"), "Water; ETHANOL")
+        XCTAssertEqual(RandomSelection.sdValue(records[8], field: "removed"), "Chloride ×2")
+        let back = try await ProcessRunner.run(try obabel, ["-isdf", o.output.path, "-osmi"])
+        let smiles = back.output.split(separator: "\n").map { String($0.split(separator: "\t").first ?? "") }
+        try await check(output: smiles, statuses: records.map { RandomSelection.sdValue($0, field: "parent_status") ?? "" })
+
+        // Running again on the output replaces the fields rather than adding more.
+        let again = SaltStripper.Options(input: o.output, output: dir.appendingPathComponent("again.sdf"), sdf: true,
+                                         saltList: salts, solventList: solvents,
+                                         existingFields: ["removed", "parent_status"], obabel: try obabel, workers: 2)
+        _ = try await SaltStripper.run(again, progress: { _ in })
+        let a = try String(contentsOf: again.output, encoding: .utf8)
+        XCTAssertEqual(a.components(separatedBy: "<parent_status>").count - 1, cases.count)
+    }
+
+    func testSmilesParentsAndStructureOnly() async throws {
+        let dir = try tempDir()
+        let smi = dir.appendingPathComponent("in.smi")
+        try cases.enumerated().map { "\($1.smiles) m \($0)" }.joined(separator: "\n").write(to: smi, atomically: true, encoding: .utf8)
+        let (salts, solvents) = try defaultLists()
+        var o = SaltStripper.Options(input: smi, output: dir.appendingPathComponent("out.smi"), sdf: false,
+                                     saltList: salts, solventList: solvents, obabel: try obabel, workers: 2)
+        _ = try await SaltStripper.run(o, progress: { _ in })
+        let lines = try String(contentsOf: o.output, encoding: .utf8).split(separator: "\n").map(String.init)
+        XCTAssertEqual(lines.count, cases.count)
+        XCTAssertEqual(lines[0], "CN1CCC[C@H]1c1cccnc1 m 0 removed=Chloride parent_status=stripped")
+        let statuses = lines.map { line in
+            String(line.components(separatedBy: "parent_status=").last ?? "").replacingOccurrences(of: ",", with: ", ").replacingOccurrences(of: "_", with: " ")
+        }
+        try await check(output: lines.map { String($0.prefix { $0 != " " }) }, statuses: statuses)
+
+        o.addFields = false
+        o.output = dir.appendingPathComponent("plain.smi")
+        _ = try await SaltStripper.run(o, progress: { _ in })
+        let plain = try String(contentsOf: o.output, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(plain[0], "CN1CCC[C@H]1c1cccnc1 m 0")
+        XCTAssertFalse(plain.joined().contains("parent_status"))
+    }
+
+    func testOptionsOff() async throws {
+        let dir = try tempDir()
+        let smi = dir.appendingPathComponent("in.smi")
+        try "CCCC[NH3+].[Cl-] a\nCCO.c1ccccc1O b\n".write(to: smi, atomically: true, encoding: .utf8)
+        let (salts, solvents) = try defaultLists()
+        // Neutralise only: nothing is removed, but the lone chloride is neutralised too.
+        let o = SaltStripper.Options(input: smi, output: dir.appendingPathComponent("n.smi"), sdf: false,
+                                     stripSalts: false, stripSolvents: false, addFields: false,
+                                     saltList: salts, solventList: solvents, obabel: try obabel, workers: 1)
+        let r = try await SaltStripper.run(o, progress: { _ in })
+        XCTAssertEqual(r.summary.stripped, 0)
+        let lines = try String(contentsOf: o.output, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(lines[1], "CCO.c1ccccc1O b")
+        // Salts only: ethanol is a solvent, so it stays.
+        let s = SaltStripper.Options(input: smi, output: dir.appendingPathComponent("s.smi"), sdf: false,
+                                     stripSolvents: false, neutralise: false, addFields: false,
+                                     saltList: salts, solventList: solvents, obabel: try obabel, workers: 1)
+        _ = try await SaltStripper.run(s, progress: { _ in })
+        let sl = try String(contentsOf: s.output, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(sl, ["CCCC[NH3+] a", "CCO.c1ccccc1O b"])
+    }
+
+    private func hydrogenCount(_ record: Substring) throws -> Int {
+        let mol = try XCTUnwrap(SaltStripper.Molfile(String(record)))
+        return mol.symbols.filter { $0 == "H" }.count
+    }
+
+    func testExplicitHydrogens() async throws {
+        let dir = try tempDir()
+        let (salts, solvents) = try defaultLists()
+        // 3D with every hydrogen drawn: neutralising keeps them all (butylamine 11 H, ibuprofen 18 H).
+        let smi = dir.appendingPathComponent("h.smi"), h3d = dir.appendingPathComponent("h.sdf")
+        try "CCCC[NH3+].[Cl-] bu\nCC(C)Cc1ccc(cc1)C(C)C(=O)[O-].[Na+] ibu\n".write(to: smi, atomically: true, encoding: .utf8)
+        _ = try await ProcessRunner.run(try obabel, [smi.path, "-O", h3d.path, "--gen3D", "-h"])
+        var o = SaltStripper.Options(input: h3d, output: dir.appendingPathComponent("h_out.sdf"), sdf: true,
+                                     saltList: salts, solventList: solvents, obabel: try obabel, workers: 1)
+        let r = try await SaltStripper.run(o, progress: { _ in })
+        XCTAssertEqual(r.summary.neutralised, 2)
+        let out = try String(contentsOf: o.output, encoding: .utf8).components(separatedBy: "$$$$\n").dropLast()
+        XCTAssertEqual(try out.map { try hydrogenCount(Substring($0)) }, [11, 18])
+
+        // 2D with one explicit stereo H: the parent is neutralised but doesn't gain hydrogens,
+        // and a nitro group alone is never sent to be neutralised.
+        let stereo = dir.appendingPathComponent("s.smi"), s2d = dir.appendingPathComponent("s.sdf")
+        try "C[C@@H](C(=O)[O-])N.[Na+] ala\nO=[N+]([O-])c1ccccc1.Cl nitro\n".write(to: stereo, atomically: true, encoding: .utf8)
+        _ = try await ProcessRunner.run(try obabel, [stereo.path, "-O", s2d.path, "--gen2D"])
+        let twoD = try String(contentsOf: s2d, encoding: .utf8).components(separatedBy: "$$$$\n").dropLast()
+        let before = try hydrogenCount(Substring(twoD[0]))
+        o.input = s2d
+        o.output = dir.appendingPathComponent("s_out.sdf")
+        let r2 = try await SaltStripper.run(o, progress: { _ in })
+        XCTAssertEqual(r2.summary.neutralised, 1)
+        let out2 = try String(contentsOf: o.output, encoding: .utf8).components(separatedBy: "$$$$\n").dropLast()
+        XCTAssertLessThanOrEqual(try hydrogenCount(Substring(out2[0])), before)
+        XCTAssertEqual(RandomSelection.sdValue(out2[1], field: "parent_status"), "stripped")
+    }
+
+    func testCancelWritesNothing() async throws {
+        let dir = try tempDir()
+        let smi = dir.appendingPathComponent("in.smi")
+        try (0 ..< 50_000).map { "CCO.c1ccccc1 m\($0)" }.joined(separator: "\n").write(to: smi, atomically: true, encoding: .utf8)
+        let (salts, solvents) = try defaultLists()
+        let o = SaltStripper.Options(input: smi, output: dir.appendingPathComponent("out.smi"), sdf: false,
+                                     saltList: salts, solventList: solvents, obabel: try obabel, workers: 2)
+        let task = Task { try await SaltStripper.run(o, progress: { _ in }) }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        task.cancel()
+        do { _ = try await task.value; XCTFail("expected cancellation") } catch is CancellationError {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), ["in.smi"])
+    }
+
+    func testOutputName() {
+        XCTAssertEqual(ToolsViewModel.parentOutputPath(for: URL(fileURLWithPath: "/d/lib.sdf")), "/d/lib_parent.sdf")
+        XCTAssertEqual(ToolsViewModel.parentOutputPath(for: URL(fileURLWithPath: "/d/lib.smi")), "/d/lib_parent.smi")
+    }
+}

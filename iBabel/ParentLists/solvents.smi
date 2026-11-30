@@ -1,0 +1,16 @@
+# Solvents removed by iBabel's Strip salts and solvents tool.
+# One entry per line: name<TAB>SMILES. Lines starting with # are comments.
+# A fragment is removed only when it is exactly one of these structures.
+# Edit this copy freely; Restore Defaults in iBabel puts back the original.
+#
+# From the ChEMBL Structure Pipeline (MIT License, Copyright (c) 2019 Greg Landrum):
+# https://github.com/chembl/ChEMBL_Structure_Pipeline  chembl_structure_pipeline/data/solvents.smi
+WATER	[OH2]
+DICHLOROMETHANE	ClCCl
+TRICHLOROMETHANE	ClC(Cl)Cl
+ETHYL ACETATE	CCOC(=O)C
+METHANOL	CO
+PROPAN-2-OL	CC(C)O
+ACETONE	CC(=O)C
+DMSO	CS(=O)C
+ETHANOL	CCO

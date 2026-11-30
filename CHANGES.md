@@ -32,6 +32,15 @@
   (2.9 M records) in 6.5 min (`obabel --unique` options: 23–28 min), finding exactly the 1,000
   copies added to it. A hash table beats
   sorting the keys (9.0 vs 10.8 ms; matching is under 0.1% of the run).
+  Strip salts and solvents: writes each record's parent molecule as in the ChEMBL Structure
+  Pipeline. Fragments on the salt list are removed unless nothing would be left, then the same
+  for solvents, then the parent is neutralised (Open Babel `--neutralize`, skipped when it
+  would leave a net charge). Matches are exact whole fragments (InChI ignoring charge,
+  protonation and stereo), never substructures. Optional `removed`/`parent_status` fields.
+  The lists ship in the app and are copied to ~/Library/Application Support/iBabel for
+  editing (Edit…, Show in Finder, Restore Defaults). Fragments are found and removed natively;
+  only candidate fragments and neutralisable records go to Open Babel, so ChEMBL 37 takes
+  about 95 s (`obabel -r`, which just keeps the largest fragment: 22 min).
 - **Viewer:** record count updates after filter, remove and delete; native record index
   for SD/SMILES; 2D/3D; property and SMARTS filters; export; PubChem name lists; Ketcher editing, whose default action copies the drawing to the SMARTS filter (explicit H removed) rather than editing the record.
 - **Seeker:** UniChem v1 API, CIR, new ChEMBL source, RCSB Search API v2 and Data API, in-app 3D.

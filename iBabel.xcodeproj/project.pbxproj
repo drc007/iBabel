@@ -8,6 +8,8 @@
 
 /* Begin PBXBuildFile section */
 		770E59C6D3A697B4441ECCB6 /* RandomSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B867FEE99B261DA8B074285 /* RandomSelection.swift */; };
+		90CFBF326A8DF55A811849DF /* SaltStripper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 104A7C2EDF55FD00B63EE3B7 /* SaltStripper.swift */; };
+		E9E6F0FD0503553504E0B2E1 /* ParentLists in Resources */ = {isa = PBXBuildFile; fileRef = 0045CFC3B6D7C6EF2CC66282 /* ParentLists */; };
 		6DCA5ADABD8331749E156C7D /* DuplicateCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3FF1485722D8D46450469F1 /* DuplicateCheck.swift */; };
 		32B96B3636E09D3575928875 /* SeekerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 286F31401FADE3C34B03DAC2 /* SeekerTests.swift */; };
 		FF0B298B5362A6A404C7C49F /* SeekerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 783E1D711099FCDA14C2D594 /* SeekerView.swift */; };
@@ -64,6 +66,8 @@
 
 /* Begin PBXFileReference section */
 		4B867FEE99B261DA8B074285 /* RandomSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RandomSelection.swift; sourceTree = "<group>"; };
+		104A7C2EDF55FD00B63EE3B7 /* SaltStripper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaltStripper.swift; sourceTree = "<group>"; };
+		0045CFC3B6D7C6EF2CC66282 /* ParentLists */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ParentLists; sourceTree = "<group>"; };
 		E3FF1485722D8D46450469F1 /* DuplicateCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuplicateCheck.swift; sourceTree = "<group>"; };
 		286F31401FADE3C34B03DAC2 /* SeekerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeekerTests.swift; sourceTree = "<group>"; };
 		783E1D711099FCDA14C2D594 /* SeekerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeekerView.swift; sourceTree = "<group>"; };
@@ -158,6 +162,7 @@
 			isa = PBXGroup;
 			children = (
 				4B867FEE99B261DA8B074285 /* RandomSelection.swift */,
+				104A7C2EDF55FD00B63EE3B7 /* SaltStripper.swift */,
 				E3FF1485722D8D46450469F1 /* DuplicateCheck.swift */,
 				945C7B14AF112C03C6C1FE42 /* ToolsView.swift */,
 				34D734CD57C0AE14E0AD45B4 /* FileUtilities.swift */,
@@ -255,6 +260,7 @@
 				7D4F43E5071907B52E8C4372 /* Search */,
 				01CD6A326C23D34A1F9C76DD /* Debug */,
 				413393EEB2D44014A92055FC /* Web */,
+				0045CFC3B6D7C6EF2CC66282 /* ParentLists */,
 				49918C8405994138D4E59148 /* Convert */,
 				BC35015DEEA1C06E5650FE31 /* Shared */,
 				0BE74D0F658CAA24F1CB744A /* Core */,
@@ -395,6 +401,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A97C93337F392D24D663939C /* Web in Resources */,
+				E9E6F0FD0503553504E0B2E1 /* ParentLists in Resources */,
 				8BD1215123FB195D0097EB6A /* Assets.xcassets in Resources */,
 				8BD1215423FB195D0097EB6A /* Main.storyboard in Resources */,
 			);
@@ -422,6 +429,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				770E59C6D3A697B4441ECCB6 /* RandomSelection.swift in Sources */,
+				90CFBF326A8DF55A811849DF /* SaltStripper.swift in Sources */,
 				6DCA5ADABD8331749E156C7D /* DuplicateCheck.swift in Sources */,
 				FF0B298B5362A6A404C7C49F /* SeekerView.swift in Sources */,
 				2B167A7202AA521DBEE0B87A /* Services.swift in Sources */,

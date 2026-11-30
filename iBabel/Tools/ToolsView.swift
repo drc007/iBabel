@@ -30,6 +30,9 @@ final class ToolsViewModel: TaskViewModel {
     @Published var sampleSecondsLeft: Double?
     @Published var sampleEstimateTime = Date()
     @Published var duplicateRows: [DuplicateCheck.Duplicate] = []
+    @Published var stripRows: [SaltStripper.Changed] = []
+    /// Entries in the user's salt and solvent lists (shown on the form).
+    @Published var listCounts: [SaltStripper.ListKind: Int] = [:]
 
     func load() async {
         let ffs = await OpenBabel.plugins("forcefields").map(\.id)
@@ -56,10 +59,17 @@ final class ToolsViewModel: TaskViewModel {
         return input.deletingPathExtension().path + (delete ? "_unique." : "_duplicates.") + ext
     }
 
+    /// `<input>_parent.<ext>`.
+    nonisolated static func parentOutputPath(for input: URL) -> String {
+        let ext = input.pathExtension.isEmpty ? "sdf" : input.pathExtension
+        return input.deletingPathExtension().path + "_parent." + ext
+    }
+
     private func autoPath(for url: URL) -> String? {
         switch selected {
         case .randomSelection: return Self.randomOutputPath(for: url, count: settings.sampleSize)
         case .duplicates: return Self.duplicatesOutputPath(for: url, delete: settings.deleteDuplicates)
+        case .stripSalts: return Self.parentOutputPath(for: url)
         default: return nil
         }
     }
@@ -118,12 +128,13 @@ final class ToolsViewModel: TaskViewModel {
 
     func clearResults() {
         textOutput = ""; propertyRows = []; energyRows = []; distanceRows = []
-        sampleRows = []; sampleProgress = nil; sampleSecondsLeft = nil; duplicateRows = []
+        sampleRows = []; sampleProgress = nil; sampleSecondsLeft = nil; duplicateRows = []; stripRows = []
     }
 
     func run() {
         if selected == .randomSelection { randomSelection(); return }
         if selected == .duplicates { duplicateCheck(); return }
+        if selected == .stripSalts { stripSaltsAndSolvents(); return }
         guard let kind = selected, Alerts.requireObabel() else { return }
         let s = settings
         let cmd: (tool: String, args: [String], stdoutToFile: Bool)
@@ -365,6 +376,136 @@ final class ToolsViewModel: TaskViewModel {
         }
     }
 
+    // MARK: Strip salts and solvents
+
+    /// Reads the user's lists (making them from the defaults if needed) to show their sizes.
+    func refreshListCounts() {
+        var counts: [SaltStripper.ListKind: Int] = [:]
+        for kind in SaltStripper.ListKind.allCases {
+            if let url = try? SaltStripper.userListURL(kind), let text = try? String(contentsOf: url, encoding: .utf8) {
+                counts[kind] = SaltStripper.parseList(text).count
+            }
+        }
+        listCounts = counts
+    }
+
+    func editList(_ kind: SaltStripper.ListKind) {
+        do { NSWorkspace.shared.open(try SaltStripper.userListURL(kind)) }
+        catch { status = error.localizedDescription }
+    }
+
+    func showListsInFinder() {
+        let urls = SaltStripper.ListKind.allCases.compactMap { try? SaltStripper.userListURL($0) }
+        NSWorkspace.shared.activateFileViewerSelecting(urls)
+    }
+
+    func restoreDefaultLists() {
+        guard Alerts.confirm("Restore the default salt and solvent lists?",
+                             info: "Your edited salts.smi and solvents.smi are replaced by the lists that come with iBabel.",
+                             button: "Restore") else { return }
+        do {
+            for kind in SaltStripper.ListKind.allCases { try SaltStripper.restoreDefault(kind) }
+            refreshListCounts()
+            status = "Default lists restored"
+        } catch { status = error.localizedDescription }
+    }
+
+    func stripSaltsAndSolvents() {
+        let s = settings
+        let options: SaltStripper.Options
+        do {
+            guard !s.inputPath.isEmpty else { throw ToolSettings.BuildError.missing("an input file") }
+            guard !s.outputPath.isEmpty else { throw ToolSettings.BuildError.missing("an output file") }
+            let input = URL(fileURLWithPath: s.inputPath)
+            guard input.standardizedFileURL != URL(fileURLWithPath: s.outputPath).standardizedFileURL else {
+                throw ToolSettings.BuildError.missing("an output file different from the input")
+            }
+            guard s.stripSalts || s.stripSolvents || s.neutralise else {
+                throw ToolSettings.BuildError.missing("at least one of: strip salts, strip solvents, neutralise")
+            }
+            options = SaltStripper.Options(
+                input: input, output: URL(fileURLWithPath: s.outputPath), sdf: try RandomSelection.isSDF(input),
+                stripSalts: s.stripSalts, stripSolvents: s.stripSolvents, neutralise: s.neutralise,
+                addFields: s.addParentFields,
+                saltList: s.stripSalts ? try SaltStripper.userListURL(.salts) : nil,
+                solventList: s.stripSolvents ? try SaltStripper.userListURL(.solvents) : nil,
+                existingFields: sampleFields, obabel: OpenBabel.obabelURL)
+        } catch {
+            status = error.localizedDescription; return
+        }
+        guard Alerts.requireObabel() else { return }
+        refreshListCounts()
+
+        clearResults()
+        let est = SaltStripper.estimate(fileSize: RandomSelection.fileSize(options.input))
+        let steps = [s.stripSalts ? "salts" : nil, s.stripSolvents ? "solvents" : nil, s.neutralise ? "neutralise" : nil].compactMap { $0 }
+        appendLog("Strip salts and solvents in \(options.input.lastPathComponent) (\(steps.joined(separator: ", "))). Estimated ≈ \(Self.duration(est)).")
+        sampleProgress = RandomSelection.Progress(phase: .indexing, fraction: 0, secondsLeft: est)
+        sampleSecondsLeft = est
+        sampleEstimateTime = Date()
+
+        perform("Stripping") {
+            do {
+                let outcome = try await SaltStripper.run(options) { p in
+                    Task { @MainActor in self.showProgress(p) }
+                }
+                self.sampleProgress = nil
+                self.stripRows = outcome.changed
+                #if DEBUG
+                FileHandle.standardError.write(Data("DONE \(Date().timeIntervalSince1970)\n".utf8))
+                #endif
+                self.textOutput = self.stripSummary(outcome.summary, options: options)
+                let changed = outcome.summary.written - outcome.summary.unchanged
+                self.status = "\(changed.formatted()) of \(outcome.summary.written.formatted()) records changed"
+            } catch is CancellationError {
+                let checked = self.sampleProgress?.examined ?? 0
+                self.sampleProgress = nil
+                self.textOutput = checked > 0 ? "Cancelled after \(checked.formatted()) records. No file was written."
+                                              : "Cancelled while indexing the file. No file was written."
+                throw CancellationError()
+            }
+        }
+    }
+
+    private func stripSummary(_ s: SaltStripper.Summary, options o: SaltStripper.Options) -> String {
+        func secs(_ t: Double) -> String { String(format: "%.1f s", t) }
+        func records(_ n: Int) -> String { "\(n.formatted()) record\(n == 1 ? "" : "s")" }
+        var lines = [
+            "\(s.written.formatted()) records written to \(o.output.path)",
+            "Records in file:     \(s.records.formatted())  (indexed in \(secs(s.indexSeconds)))",
+        ]
+        var lists: [String] = []
+        if o.stripSalts { lists.append("\(s.saltEntries) salts") }
+        if o.stripSolvents { lists.append("\(s.solventEntries) solvents") }
+        if !lists.isEmpty { lines.append("Lists:               \(lists.joined(separator: ", ")) (from \((SaltStripper.userListFolder.path as NSString).abbreviatingWithTildeInPath))") }
+        if o.stripSalts || o.stripSolvents {
+            lines.append("Fragments removed:   \(records(s.stripped))  (salts \(s.saltRecords.formatted()), solvents \(s.solventRecords.formatted()))")
+        }
+        if o.neutralise { lines.append("Neutralised:         \(records(s.neutralised))") }
+        lines.append("Unchanged:           \(records(s.unchanged))")
+        if s.allSaltsKept + s.allSolventsKept > 0 {
+            lines.append("Kept as they were:   \(records(s.allSaltsKept + s.allSolventsKept)) made only of listed salts or solvents")
+        }
+        if s.neutraliseKept > 0 {
+            lines.append("Not neutralised:     \(records(s.neutraliseKept)) (it would have left a net charge, e.g. betaines with a quaternary N)")
+        }
+        if s.notProcessed > 0 { lines.append("Not processed:       \(records(s.notProcessed)) (V3000 or unreadable connection table), written as read") }
+        if s.propertiesDropped > 0 {
+            lines.append("Property lines:      \(s.propertiesDropped.formatted()) stripped records lost S-group or other atom-referencing lines")
+        }
+        if !s.removed.isEmpty {
+            let top = s.removed.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(8)
+            lines.append("Most removed:        " + top.map { "\($0.key) \($0.value.formatted())" }.joined(separator: ", "))
+        }
+        if !s.unreadableEntries.isEmpty {
+            lines.append("List entries Open Babel could not read (ignored): " + s.unreadableEntries.joined(separator: "; "))
+        }
+        lines.append("Processed in \(secs(s.processSeconds)) (\(s.fragmentsChecked.formatted()) fragments checked by Open Babel)."
+                     + (o.addFields ? " Every record has <removed> and <parent_status> fields." : ""))
+        if s.written - s.unchanged > SaltStripper.rowLimit { lines.append("The table shows the first \(SaltStripper.rowLimit.formatted()) changed records.") }
+        return lines.joined(separator: "\n")
+    }
+
     private func duplicateSummary(_ s: DuplicateCheck.Summary, options o: DuplicateCheck.Options) -> String {
         func secs(_ t: Double) -> String { String(format: "%.1f s", t) }
         let source: String
@@ -528,7 +669,15 @@ struct ToolsView: View {
                 model.settings.dupMatch = d[0] == "connectivity" ? .connectivity : .full
                 model.settings.deleteDuplicates = d[1] == "delete"
             }
-            if kind == .randomSelection || kind == .duplicates { try? await Task.sleep(nanoseconds: 500_000_000) }   // field detection
+            // IBABEL_STRIP="salts|solvents|neutralise|fields" lists the options to switch on.
+            if kind == .stripSalts, let st = ProcessInfo.processInfo.environment["IBABEL_STRIP"] {
+                let on = Set(st.components(separatedBy: "|"))
+                model.settings.stripSalts = on.contains("salts")
+                model.settings.stripSolvents = on.contains("solvents")
+                model.settings.neutralise = on.contains("neutralise")
+                model.settings.addParentFields = on.contains("fields")
+            }
+            if [.randomSelection, .duplicates, .stripSalts].contains(kind) { try? await Task.sleep(nanoseconds: 500_000_000) }   // field detection
             model.run()
         }
         #endif
@@ -556,7 +705,7 @@ extension ToolsView {
     @ViewBuilder private var sidebarSections: some View {
         Section("Open Babel operations") { ForEach(ToolKind.obabelOps) { row($0) } }
         Section("Open Babel programs") { ForEach(ToolKind.programs) { row($0) } }
-        Section("Utilities") { row(.fileUtilities); row(.randomSelection); row(.duplicates) }
+        Section("Utilities") { row(.fileUtilities); row(.randomSelection); row(.duplicates); row(.stripSalts) }
     }
 
     @ViewBuilder private func row(_ kind: ToolKind) -> some View {
@@ -595,15 +744,16 @@ struct ToolDetail: View {
             }
             Divider()
             form
-            let tracked = kind == .randomSelection || kind == .duplicates
+            let tracked = kind == .randomSelection || kind == .duplicates || kind == .stripSalts
             if tracked, model.isRunning, let p = model.sampleProgress {
                 SelectionProgressRow(progress: p, secondsLeft: model.sampleSecondsLeft, estimatedAt: model.sampleEstimateTime,
-                                     total: Int(model.settings.sampleSize) ?? 0, duplicates: kind == .duplicates) {
+                                     total: Int(model.settings.sampleSize) ?? 0, duplicates: kind == .duplicates,
+                                     strip: kind == .stripSalts) {
                     model.cancel()
                 }
             }
             if kind != .fileUtilities {
-                RunBar(model: model, title: kind == .randomSelection ? "Select" : (kind == .duplicates ? "Check" : "Run"),
+                RunBar(model: model, title: runTitle,
                        showsCancel: !tracked || model.sampleProgress == nil) { model.run() }
             } else {
                 HStack { Spacer(); if model.isRunning { ProgressView().controlSize(.small) }; Text(model.status).foregroundStyle(.secondary) }
@@ -612,6 +762,15 @@ struct ToolDetail: View {
             LogView(text: model.log).frame(minHeight: 60, idealHeight: 80, maxHeight: 120)
         }
         .padding()
+    }
+
+    private var runTitle: String {
+        switch kind {
+        case .randomSelection: return "Select"
+        case .duplicates: return "Check"
+        case .stripSalts: return "Strip"
+        default: return "Run"
+        }
     }
 
     private var outputLabel: String {
@@ -787,6 +946,9 @@ struct ToolDetail: View {
         case .duplicates:
             duplicatesForm
 
+        case .stripSalts:
+            stripForm
+
         case .fileUtilities:
             HStack {
                 Button("Count lines and records") { model.countFile() }
@@ -866,6 +1028,42 @@ struct ToolDetail: View {
             .font(.caption).foregroundStyle(.secondary)
     }
 
+    @ViewBuilder private var stripForm: some View {
+        let s = $model.settings
+        let salts = model.listCounts[.salts].map { " (\($0) entries)" } ?? ""
+        let solvents = model.listCounts[.solvents].map { " (\($0) entries)" } ?? ""
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Remove").frame(width: 90, alignment: .trailing)
+                Toggle("Salts" + salts, isOn: s.stripSalts)
+                Button("Edit…") { model.editList(.salts) }.controlSize(.small)
+                Toggle("Solvents" + solvents, isOn: s.stripSolvents).padding(.leading, 12)
+                Button("Edit…") { model.editList(.solvents) }.controlSize(.small)
+            }
+            HStack {
+                Text("").frame(width: 90)
+                Toggle("Neutralise the parent (add or remove hydrogens)", isOn: s.neutralise)
+            }
+            HStack {
+                Text("Output").frame(width: 90, alignment: .trailing)
+                Picker("", selection: s.addParentFields) {
+                    Text("Add fields describing changes").tag(true)
+                    Text("Structure only").tag(false)
+                }
+                .labelsHidden().frame(width: 330, alignment: .leading)
+                .help("Adds <removed> (the names of the removed fragments) and <parent_status> to each record; SMILES: appended to the title.")
+            }
+            HStack {
+                Text("Lists").frame(width: 90, alignment: .trailing)
+                Button("Show in Finder") { model.showListsInFinder() }.controlSize(.small)
+                Button("Restore Defaults") { model.restoreDefaultLists() }.controlSize(.small)
+            }
+        }
+        .onAppear { model.refreshListCounts() }
+        Text("Only fragments that are exactly a listed structure are removed (charge, protonation and stereo ignored), and only if something else is left. The lists are the ChEMBL Structure Pipeline's, as files you can edit (name, tab, SMILES).")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
     @ViewBuilder private func rangeRow(_ title: String, on: Binding<Bool>, lo: Binding<String>, hi: Binding<String>,
                                        source: Binding<RandomSelection.Source>, property: RandomSelection.Property,
                                        smiles: Bool) -> some View {
@@ -925,6 +1123,19 @@ struct ToolDetail: View {
                     .frame(minHeight: 200)
                 }
                 LogView(text: model.textOutput).frame(height: 135)
+            }
+        } else if kind == .stripSalts && (!model.stripRows.isEmpty || !model.textOutput.isEmpty) {
+            VStack(spacing: 6) {
+                if !model.stripRows.isEmpty {
+                    Table(model.stripRows) {
+                        TableColumn("Record") { Text("\($0.index + 1)").monospacedDigit() }.width(70)
+                        TableColumn("Title") { Text($0.title).textSelection(.enabled) }.width(min: 120, ideal: 200)
+                        TableColumn("Removed") { Text($0.removed).textSelection(.enabled) }.width(min: 160, ideal: 280)
+                        TableColumn("Status") { Text($0.status) }.width(min: 120, ideal: 200)
+                    }
+                    .frame(minHeight: 170)
+                }
+                LogView(text: model.textOutput).frame(height: 140)
             }
         } else if kind == .randomSelection && !model.sampleRows.isEmpty {
             VStack(spacing: 6) {
@@ -997,6 +1208,7 @@ struct SelectionProgressRow: View {
     let estimatedAt: Date
     let total: Int
     var duplicates = false
+    var strip = false
     let cancel: () -> Void
 
     var body: some View {
@@ -1024,6 +1236,9 @@ struct SelectionProgressRow: View {
         case .selecting where duplicates:
             return "InChIKeys: \(progress.examined.formatted()) of \(progress.total.formatted()) records"
         case .writing where duplicates: return "Writing…"
+        case .selecting where strip:
+            return "\(progress.examined.formatted()) of \(progress.total.formatted()) records, \(progress.accepted.formatted()) changed"
+        case .writing where strip: return "Writing…"
         case .selecting: return "Selecting: \(progress.accepted.formatted()) of \(total.formatted()) found, \(progress.examined.formatted()) checked"
         case .writing: return "Writing \(progress.accepted.formatted()) molecules…"
         }

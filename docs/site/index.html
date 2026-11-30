@@ -189,6 +189,26 @@ brew install open-babel</code></pre>
       </tbody>
     </table>
     <p>Sorting the InChIKeys does not make it faster. A hash table finds duplicates in one pass and is slightly quicker than sorting, and either way matching takes milliseconds. Nearly all the time goes on calculating the keys, which is why iBabel runs Open Babel on several batches at once.</p>
+    <h3>Strip salts and solvents</h3>
+    <p>Writes the parent molecule of each record, following the <a href="https://github.com/chembl/ChEMBL_Structure_Pipeline">ChEMBL Structure Pipeline</a> (Bento et al., <a href="https://doi.org/10.1186/s13321-020-00456-1"><em>J Cheminform</em> 2020, 12:51</a>):</p>
+    <ul class="features">
+      <li><strong>Salts:</strong> fragments on the salt list (166 counter-ions) are removed, unless that would remove every fragment, in which case the record is left exactly as it is.</li>
+      <li><strong>Solvents:</strong> then the same for the solvent list (water, dichloromethane, chloroform, ethyl acetate, methanol, propan-2-ol, acetone, DMSO, ethanol). A hydrate of acetic acid keeps the acid.</li>
+      <li><strong>Neutralise:</strong> what is left is neutralised by adding or removing hydrogens (Open Babel’s <code>--neutralize</code>). Nitro groups, N-oxides and quaternary ammonium stay charged, and a molecule that is neutral overall, such as a betaine, is not changed into an ion.</li>
+      <li><strong>Exact matches only:</strong> a fragment is removed only when it is the same whole structure as a list entry, compared as InChI ignoring charge, protonation and stereo, so <code>[Cl-]</code>, <code>Cl</code>, acetate and acetic acid all match, but a benzoate ester is never mistaken for benzoic acid. A record can lose several fragments (“Chloride ×2; Water”).</li>
+      <li><strong>Output:</strong> choose <em>Add fields describing changes</em> (<code>removed</code> and <code>parent_status</code>: stripped, neutralised, unchanged, or all salts, kept) or <em>Structure only</em>. Coordinates, stereo and the other SD fields are kept.</li>
+    </ul>
+    <p>The lists are plain text files (name, tab, SMILES; <code>#</code> for comments) in <code>~/Library/Application Support/iBabel</code>, copied there from the app the first time. <em>Edit…</em> opens them in your text editor and changes apply to the next run; <em>Restore Defaults</em> puts back the originals. They aren’t edited inside the app itself because that would break its code signature and be overwritten by updates. iBabel adds three entries to ChEMBL’s salt list: the charged forms of nitrate and the bare proton, which ChEMBL’s own entries don’t match.</p>
+    <p>Fragments are found and removed by iBabel itself; Open Babel is only asked about fragments whose atoms match a list entry and about records that still carry a charge it can neutralise, so most records never leave iBabel. ChEMBL 37 (2,897,819 records) takes about 95 seconds. 118,387 records lost a fragment (most often chloride 56,682, trifluoroacetate 17,354, bromide 11,129, sodium 9,675 and iodide 5,426), 11,449 were neutralised, and 260 made only of salts or solvents were kept as they were. A sample of 20 stripped records gave the same structures as Open Babel’s largest-fragment option followed by neutralising, except that Open Babel lost a stereocentre in one.</p>
+    <table>
+      <thead><tr><th>Parent molecules for ChEMBL 37 (2,897,819 records, 8 GB)</th><th>What it removes</th><th class="num">Time</th></tr></thead>
+      <tbody>
+        <tr><td><code>obabel -r</code></td><td>Every fragment except the largest</td><td class="num">21.7 min</td></tr>
+        <tr><td><code>obabel -r --neutralize</code></td><td>The same, then neutralises</td><td class="num">21.0 min</td></tr>
+        <tr class="win"><td>iBabel, salts + solvents + neutralise</td><td>Only listed salts and solvents, then neutralises</td><td class="num">95 s</td></tr>
+      </tbody>
+    </table>
+    <p>Open Babel’s <code>-r</code> keeps the largest fragment whatever the others are, so it also throws away the second component of a genuine mixture and can’t tell a counter-ion from a co-crystallised drug. iBabel removes only what is on the lists and says what it removed.</p>
     <h3>File utilities</h3>
     <p>Count lines and records, show the first lines, list SD field names, and split large files into pieces. These read the file directly and are very fast:</p>
     <table>
@@ -218,6 +238,10 @@ brew install open-babel</code></pre>
     <figure>
       <img src="images/tools-duplicates.png" width="1150" height="820" alt="Duplicate check results: a table of duplicate records with their InChIKeys and the first occurrence of each, and a summary">
       <figcaption>Duplicate check of 149,402 records in 15 seconds (<code>obabel --unique</code>: 80 seconds): 36 repeats of 35 structures, each marked with the record it duplicates.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/tools-strip.png" width="1150" height="820" alt="Strip salts and solvents results: a table of changed records with the fragments removed and their status, and a summary">
+      <figcaption>Stripping salts and solvents from 20 test records: hydrochlorides, sodium salts, hydrates and solvates lose their counter-ions and solvents; sodium chloride and sodium acetate, made only of salts, are kept; a betaine is left neutral.</figcaption>
     </figure>
   </div>
 </section>
@@ -292,7 +316,7 @@ brew install open-babel</code></pre>
       <li>Updated for Open Babel 3.2.1: new formats, current options, and tools rebuilt on today’s <code>obabel</code> operations.</li>
       <li>Open Babel runs in the background with progress and Cancel, so the window never freezes, and errors are reported instead of failing silently.</li>
       <li>The Ketcher editor replaces JSME, and drawn structures pass straight into searches and back. In Search it opens in a sheet only while you draw, and Browse file lists the whole file before a search.</li>
-      <li>New: fingerprint choice, similarity column, names-only search, Viewer record count and editing, ChEMBL, the UniChem and RCSB APIs, much faster file utilities, random selection within an MW and logP range, and duplicate checking by InChIKey.</li>
+      <li>New: fingerprint choice, similarity column, names-only search, Viewer record count and editing, ChEMBL, the UniChem and RCSB APIs, much faster file utilities, random selection within an MW and logP range, duplicate checking by InChIKey, and stripping salts and solvents to the parent molecule.</li>
     </ul>
     <h3>Known Open Babel issues</h3>
     <p class="muted">These are in Open Babel 3.2.1 itself, not iBabel. iBabel works around or reports them.</p>
