@@ -988,19 +988,93 @@ final class SaltStripperTests: XCTestCase {
         let out = try String(contentsOf: o.output, encoding: .utf8).components(separatedBy: "$$$$\n").dropLast()
         XCTAssertEqual(try out.map { try hydrogenCount(Substring($0)) }, [11, 18])
 
-        // 2D with one explicit stereo H: the parent is neutralised but doesn't gain hydrogens,
-        // and a nitro group alone is never sent to be neutralised.
-        let stereo = dir.appendingPathComponent("s.smi"), s2d = dir.appendingPathComponent("s.sdf")
-        try "C[C@@H](C(=O)[O-])N.[Na+] ala\nO=[N+]([O-])c1ccccc1.Cl nitro\n".write(to: stereo, atomically: true, encoding: .utf8)
-        _ = try await ProcessRunner.run(try obabel, [stereo.path, "-O", s2d.path, "--gen2D"])
-        let twoD = try String(contentsOf: s2d, encoding: .utf8).components(separatedBy: "$$$$\n").dropLast()
-        let before = try hydrogenCount(Substring(twoD[0]))
+        // 2D ChEMBL record drawing two stereo H, with a sodium carboxylate and a charged sulfoxide:
+        // the carboxylate is neutralised, the sulfoxide stays charged, no hydrogens are added and
+        // all five stereocentres survive. A nitro group alone is never sent to be neutralised.
+        let chembl = """
+        CHEMBL5269217
+             RDKit          2D
+
+         26 26  0  0  0  0  0  0  0  0999 V2000
+            4.0551   -0.9058    0.0000 Na  0  0  0  0  0 15  0  0  0  0  0  0
+           -0.4828    2.5124    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+           -0.4828    1.6874    0.0000 S   0  0  0  0  0  0  0  0  0  0  0  0
+           -1.1972    1.2749    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+           -1.9117    1.6874    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+           -2.6262    1.2749    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
+           -3.3407    1.6874    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+           -4.0551    1.2749    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+           -3.3407    2.5124    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+            0.2317    1.2749    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+            0.2317    0.4496    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
+            0.4451   -0.3472    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+           -0.1381   -0.9306    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+            1.3818   -0.3472    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
+            1.7944   -1.0834    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+            2.6195   -1.0834    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+            3.0320   -0.3690    0.0000 F   0  0  0  0  0  0  0  0  0  0  0  0
+            3.0320   -1.7980    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+            2.6195   -2.5124    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+            3.8570   -1.7980    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+            1.6610    0.4496    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+            0.9463    0.0369    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+            1.6610    1.2749    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+            0.9463    1.6875    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+            2.3755    0.0370    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
+            0.2317    2.0999    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
+          3  2  1  0
+          3  4  1  1
+          4  5  1  0
+          5  6  1  0
+          6  7  1  0
+          7  8  1  0
+          7  9  2  0
+         10  3  1  0
+         10 11  1  0
+         11 12  1  0
+         12 13  2  0
+         12 14  1  0
+         14 15  1  0
+         15 16  1  0
+         16 17  1  6
+         16 18  1  0
+         18 19  2  0
+         18 20  1  0
+         21 14  1  0
+         22 21  1  0
+         11 22  1  0
+         21 23  1  0
+         23 24  1  0
+         10 24  1  0
+         21 25  1  6
+         10 26  1  1
+        M  CHG  4   1   1   2  -1   3   1  20  -1
+        M  END
+        > <chembl_id>
+        CHEMBL5269217
+
+        $$$$
+
+        """
+        let nitroSmi = dir.appendingPathComponent("n.smi"), nitroSdf = dir.appendingPathComponent("n.sdf")
+        try "O=[N+]([O-])c1ccccc1.Cl nitro\n".write(to: nitroSmi, atomically: true, encoding: .utf8)
+        _ = try await ProcessRunner.run(try obabel, [nitroSmi.path, "-O", nitroSdf.path, "--gen2D"])
+        let s2d = dir.appendingPathComponent("s.sdf")
+        try (chembl + (try String(contentsOf: nitroSdf, encoding: .utf8))).write(to: s2d, atomically: true, encoding: .utf8)
         o.input = s2d
         o.output = dir.appendingPathComponent("s_out.sdf")
         let r2 = try await SaltStripper.run(o, progress: { _ in })
         XCTAssertEqual(r2.summary.neutralised, 1)
         let out2 = try String(contentsOf: o.output, encoding: .utf8).components(separatedBy: "$$$$\n").dropLast()
-        XCTAssertLessThanOrEqual(try hydrogenCount(Substring(out2[0])), before)
+        XCTAssertEqual(out2.count, 2)
+        XCTAssertEqual(RandomSelection.sdValue(out2[0], field: "removed"), "Sodium")
+        XCTAssertEqual(RandomSelection.sdValue(out2[0], field: "parent_status"), "stripped, neutralised")
+        XCTAssertLessThanOrEqual(try hydrogenCount(Substring(out2[0])), 2)
+        XCTAssertTrue(out2[0].hasPrefix("CHEMBL5269217\n     RDKit          2D\n"))   // header kept
+        let back = try await ProcessRunner.run(try obabel, ["-isdf", "-", "-ocan"], stdin: Data(out2[0].appending("$$$$\n").utf8))
+        let got = try await canonical([String(back.output.split(separator: "\t").first ?? "")])
+        let want = try await canonical(["CC(=O)NCC[S@+]([C@@H]1CC[C@@H]2CN1C(=O)N2O[C@@H](C(=O)O)F)[O-]"])
+        XCTAssertEqual(got, want)
         XCTAssertEqual(RandomSelection.sdValue(out2[1], field: "parent_status"), "stripped")
     }
 
