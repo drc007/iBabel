@@ -44,5 +44,7 @@
 - **Viewer:** record count updates after filter, remove and delete; native record index
   for SD/SMILES; 2D/3D; property and SMARTS filters; export; PubChem name lists; Ketcher editing, whose default action copies the drawing to the SMARTS filter (explicit H removed) rather than editing the record.
 - **Seeker:** UniChem v1 API, CIR, new ChEMBL source, RCSB Search API v2 and Data API, in-app 3D.
+  PDB entries also show their ligands in 2D and a 3D close-up of each binding site (residues
+  within 4 Å, polar contacts), with a choice of ligand and copy.
 - JSME replaced by Ketcher 3.21.0; 3Dmol.js updated to 3.0.0.
 - Unit, integration and live-service tests (33).

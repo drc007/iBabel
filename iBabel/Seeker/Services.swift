@@ -282,6 +282,128 @@ enum RCSB {
     static func fileURL(_ id: String, format: String) -> URL? {
         URL(string: "https://files.rcsb.org/download/\(id.uppercased()).\(format)")
     }
+
+    /// Coordinates of an entry: PDB format, or mmCIF when there is no PDB file (large structures).
+    static func coordinates(_ id: String) async throws -> Coordinates {
+        guard let pdb = fileURL(id, format: "pdb"), let cif = fileURL(id, format: "cif") else { throw WebServiceError.badURL }
+        do { return Coordinates(text: try await WebService.getText(pdb), format: "pdb") }
+        catch WebServiceError.notFound { return Coordinates(text: try await WebService.getText(cif), format: "cif") }
+    }
+
+    struct Coordinates: Sendable { let text: String; let format: String }
+
+    // MARK: Ligands (GraphQL: https://data.rcsb.org/graphql)
+
+    /// One copy of a ligand in the deposited structure, in the numbering used by its files.
+    struct LigandCopy: Identifiable, Hashable {
+        let chain: String
+        let residue: Int
+        var id: String { "\(chain)/\(residue)" }
+        var label: String { "Chain \(chain), residue \(residue)" }
+    }
+
+    struct Ligand: Identifiable, Hashable {
+        /// Ligands come first, then buffers and other additives, then single-atom ions.
+        enum Kind: Int { case ligand, additive, ion }
+        let id: String              // chemical component ID, e.g. "STI"
+        let name: String
+        let formula: String
+        let weight: Double?
+        let smiles: String
+        let inchiKey: String
+        let copies: [LigandCopy]
+        let kind: Kind
+
+        /// RCSB's 2D drawing.
+        var imageURL: URL? { URL(string: "https://cdn.rcsb.org/images/ccd/unlabeled/\(id.uppercased()).svg") }
+        var label: String {
+            switch kind {
+            case .ligand: return id
+            case .additive: return id + " (additive)"
+            case .ion: return id + " (ion)"
+            }
+        }
+    }
+
+    /// Buffers, cryoprotectants and other crystallisation additives.
+    static let additives: Set<String> = [
+        "HOH", "DOD", "SO4", "PO4", "GOL", "EDO", "PEG", "PGE", "PG4", "1PE", "P6G", "2PE", "ACT",
+        "ACE", "DMS", "MPD", "MRD", "TRS", "EPE", "MES", "BME", "FMT", "IMD", "CIT", "FLC", "TAR",
+        "MLI", "NO3", "SCN", "AZI", "IPA", "EOH", "MOH", "BU3", "PEO", "CO3", "NH4", "OXL", "IOD",
+        "BR", "CL", "F", "NA", "K", "LI", "CS", "RB", "UNX", "UNL", "DTT", "BOG", "LDA", "HEZ",
+        "CAC", "BCT", "PGO", "PGR", "15P", "12P", "PE4", "P33", "SIN", "MLA", "POP", "PPV"]
+
+    static func ligandKind(_ id: String, formula: String) -> Ligand.Kind {
+        if formula.range(of: "^[A-Z][a-z]?$", options: .regularExpression) != nil { return .ion }
+        return additives.contains(id) ? .additive : .ligand
+    }
+
+    private struct LigandQuery: Encodable {
+        struct Variables: Encodable { let id: String }
+        let query = """
+        query($id:String!){entry(entry_id:$id){nonpolymer_entities{
+          pdbx_entity_nonpoly{comp_id name}
+          nonpolymer_comp{chem_comp{formula formula_weight} rcsb_chem_comp_descriptor{SMILES SMILES_stereo InChIKey}}
+          nonpolymer_entity_instances{rcsb_nonpolymer_entity_instance_container_identifiers{auth_asym_id auth_seq_id}}}}}
+        """
+        let variables: Variables
+    }
+
+    struct LigandResponse: Decodable {
+        struct Payload: Decodable { let entry: Entry? }
+        struct Entry: Decodable { let nonpolymer_entities: [Entity]? }
+        struct Entity: Decodable {
+            struct Nonpoly: Decodable { let comp_id: String?; let name: String? }
+            struct Comp: Decodable {
+                struct Chem: Decodable { let formula: String?; let formula_weight: Double? }
+                struct Descriptor: Decodable { let SMILES: String?; let SMILES_stereo: String?; let InChIKey: String? }
+                let chem_comp: Chem?
+                let rcsb_chem_comp_descriptor: Descriptor?
+            }
+            struct Instance: Decodable {
+                struct Identifiers: Decodable { let auth_asym_id: String?; let auth_seq_id: String? }
+                let rcsb_nonpolymer_entity_instance_container_identifiers: Identifiers?
+            }
+            let pdbx_entity_nonpoly: Nonpoly?
+            let nonpolymer_comp: Comp?
+            let nonpolymer_entity_instances: [Instance]?
+        }
+        let data: Payload?
+
+        var ligands: [Ligand] {
+            let all = (data?.entry?.nonpolymer_entities ?? []).compactMap { e -> Ligand? in
+                guard let id = e.pdbx_entity_nonpoly?.comp_id, !id.isEmpty else { return nil }
+                let chem = e.nonpolymer_comp?.chem_comp, d = e.nonpolymer_comp?.rcsb_chem_comp_descriptor
+                // RCSB marks italics as ~{N}.
+                let name = (e.pdbx_entity_nonpoly?.name ?? "")
+                    .replacingOccurrences(of: #"~\{([^}]*)\}"#, with: "$1", options: .regularExpression)
+                let copies = (e.nonpolymer_entity_instances ?? []).compactMap { i -> LigandCopy? in
+                    guard let c = i.rcsb_nonpolymer_entity_instance_container_identifiers,
+                          let chain = c.auth_asym_id, let residue = c.auth_seq_id.flatMap({ Int($0) }) else { return nil }
+                    return LigandCopy(chain: chain, residue: residue)
+                }
+                return Ligand(id: id, name: name, formula: chem?.formula ?? "", weight: chem?.formula_weight,
+                              smiles: d?.SMILES_stereo ?? d?.SMILES ?? "", inchiKey: d?.InChIKey ?? "",
+                              copies: copies, kind: RCSB.ligandKind(id, formula: chem?.formula ?? ""))
+            }
+            // Stable within each kind: keeps RCSB's order.
+            return [Ligand.Kind.ligand, .additive, .ion].flatMap { k in all.filter { $0.kind == k } }
+        }
+    }
+
+    /// RCSB's 2D drawing as an SVG element.
+    static func ligandDrawing(_ ligand: Ligand) async throws -> String {
+        guard let url = ligand.imageURL else { throw WebServiceError.badURL }
+        let text = try await WebService.getText(url)
+        guard let start = text.range(of: "<svg") else { throw WebServiceError.notFound }
+        return String(text[start.lowerBound...])
+    }
+
+    static func ligands(_ id: String) async throws -> [Ligand] {
+        guard let url = URL(string: "https://data.rcsb.org/graphql") else { throw WebServiceError.badURL }
+        let response: LigandResponse = try await WebService.postJSON(url, body: LigandQuery(variables: .init(id: id)))
+        return response.ligands
+    }
 }
 
 /// Local helpers that turn a structure into identifiers with obabel.

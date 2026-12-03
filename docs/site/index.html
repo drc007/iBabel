@@ -286,7 +286,7 @@ brew install open-babel</code></pre>
       <li><strong>CIR</strong> (NCI/CADD Chemical Identifier Resolver): names, CAS numbers, SMILES, standard InChI and InChIKey, and 3D structures.</li>
       <li><strong>ChEMBL:</strong> search by name, InChIKey, ChEMBL ID, similarity or substructure. Shows drug-like properties and bioactivities sorted by pChEMBL.</li>
       <li><strong>UniChem:</strong> every database that holds a compound, with links (SMILES and names are converted to an InChIKey first).</li>
-      <li><strong>Protein Data Bank:</strong> keyword, PDB ID or ligand-structure search via the RCSB Search API, entry details, structure images, an in-app 3D cartoon view, and PDB/mmCIF download.</li>
+      <li><strong>Protein Data Bank:</strong> keyword, PDB ID or ligand-structure search via the RCSB Search API, entry details, structure images, an in-app 3D cartoon view, and PDB/mmCIF download. For entries with ligands, <em>Ligand 2D</em> draws the ligand (with its name, formula, SMILES and InChIKey) and <em>Binding site</em> shows a 3D close-up: the ligand, every residue within 4 Å, and polar contacts (N and O atoms up to 3.5 Å apart) as dashed lines. Choose the ligand, and which copy when there are several.</li>
     </ul>
   </div>
   <div class="gallery">
@@ -297,9 +297,15 @@ brew install open-babel</code></pre>
   </div>
   <div class="gallery two">
     <figure>
-      <img src="images/seeker-pdb.png" width="1150" height="820" alt="Seeker PDB search for 1OB4 showing entry details and a 3D cartoon view">
-      <figcaption>PDB: entry 1OB4 with its details and the in-app 3D view.</figcaption>
+      <img src="images/seeker-pdb.png" width="1150" height="820" alt="Seeker PDB entry 1IEP with a 3D close-up of imatinib in its binding site, with residue names and polar contacts">
+      <figcaption>PDB: a close-up of imatinib bound to Abl kinase (1IEP), with the surrounding residues and polar contacts.</figcaption>
     </figure>
+    <figure>
+      <img src="images/seeker-ligand.png" width="1150" height="820" alt="Seeker PDB entry 1IEP with a 2D drawing of its ligand, imatinib">
+      <figcaption>The same entry’s ligand in 2D.</figcaption>
+    </figure>
+  </div>
+  <div class="gallery">
     <figure>
       <img src="images/seeker-unichem.png" width="1150" height="820" alt="Seeker UniChem results for aspirin listing source databases and compound identifiers">
       <figcaption>UniChem: the databases containing aspirin, each linked to its compound page.</figcaption>
@@ -316,7 +322,7 @@ brew install open-babel</code></pre>
       <li>Updated for Open Babel 3.2.1: new formats, current options, and tools rebuilt on today’s <code>obabel</code> operations.</li>
       <li>Open Babel runs in the background with progress and Cancel, so the window never freezes, and errors are reported instead of failing silently.</li>
       <li>The Ketcher editor replaces JSME, and drawn structures pass straight into searches and back. In Search it opens in a sheet only while you draw, and Browse file lists the whole file before a search.</li>
-      <li>New: fingerprint choice, similarity column, names-only search, Viewer record count and editing, ChEMBL, the UniChem and RCSB APIs, much faster file utilities, random selection within an MW and logP range, duplicate checking by InChIKey, and stripping salts and solvents to the parent molecule.</li>
+      <li>New: fingerprint choice, similarity column, names-only search, Viewer record count and editing, ChEMBL, the UniChem and RCSB APIs, much faster file utilities, random selection within an MW and logP range, duplicate checking by InChIKey, stripping salts and solvents to the parent molecule, and 2D ligand drawings and binding-site close-ups for PDB entries.</li>
     </ul>
     <h3>Known Open Babel issues</h3>
     <p class="muted">These are in Open Babel 3.2.1 itself, not iBabel. iBabel works around or reports them.</p>

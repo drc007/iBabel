@@ -61,6 +61,73 @@ enum MoleculeHTML {
         """
     }
 
+    /// A 3Dmol close-up of one ligand copy: the ligand as thick sticks, every residue with an atom
+    /// within 4 Å as thin sticks, polar contacts dashed, and the rest of the chain as a faint cartoon.
+    static func bindingSite(_ data: String, format: String, ligand: String, chain: String, residue: Int) -> String {
+        """
+        <!doctype html><html><head><meta charset="utf-8">
+        <style>html,body{margin:0;height:100%;background:white;font:12px -apple-system}
+        #v{width:100%;height:100%;position:relative}
+        #o{position:absolute;left:8px;top:8px;z-index:10;background:rgba(255,255,255,.85);padding:4px 8px;border-radius:6px}
+        #o label{margin-right:10px}</style>
+        <script src="3Dmol-min.js"></script></head><body><div id="v"></div>
+        <div id="o"><label><input type="checkbox" id="labels" checked> Residue names</label><label><input type="checkbox" id="contacts" checked> Polar contacts</label><label><input type="checkbox" id="cartoon" checked> Cartoon</label></div>
+        <script>
+          var viewer = $3Dmol.createViewer(document.getElementById('v'), {backgroundColor:'white'});
+          viewer.addModel(\(jsString(data)), \(jsString(format)));
+          var lig = {resn:\(jsString(ligand)), chain:\(jsString(chain)), resi:\(residue)};
+          var ligAtoms = viewer.selectedAtoms(lig);
+          var water = ['HOH','DOD','WAT'];
+          var near = {and:[{within:{distance:4, sel:lig}, byres:true}, {not:lig}, {not:{resn:water}}]};
+          var nearAtoms = viewer.selectedAtoms(near);
+          var on = function (id) { return document.getElementById(id).checked; };
+          var polar = function (a) { return a.elem === 'N' || a.elem === 'O'; };
+          // Two atoms bound to the same metal (heme N and its histidine) are close but not in polar contact.
+          var nonmetals = ['H','D','B','C','N','O','F','SI','P','S','CL','SE','BR','I'];
+          var metals = ligAtoms.concat(nearAtoms).filter(function (a) { return nonmetals.indexOf(a.elem.toUpperCase()) < 0; });
+          var dist = function (a, b) { return Math.hypot(a.x-b.x, a.y-b.y, a.z-b.z); };
+          var shareMetal = function (a, b) { return metals.some(function (m) { return dist(a,m) < 2.8 && dist(b,m) < 2.8; }); };
+          function draw() {
+            viewer.removeAllLabels(); viewer.removeAllShapes();
+            viewer.setStyle({}, {});
+            if (on('cartoon')) viewer.setStyle({hetflag:false}, {cartoon:{color:'#b9c6d6', opacity:0.45}});
+            viewer.addStyle(near, {stick:{radius:0.12, colorscheme:'whiteCarbon'}});
+            // Single atoms (metals, ions) have no bonds to draw as sticks.
+            nearAtoms.forEach(function (a) {
+              if (a.hetflag && !a.bonds.length) viewer.addStyle({serial:a.serial}, {sphere:{scale:0.35}});
+            });
+            viewer.addStyle(lig, ligAtoms.length > 1 ? {stick:{radius:0.22, colorscheme:'greenCarbon'}} : {sphere:{scale:0.5}});
+            if (on('contacts')) ligAtoms.filter(polar).forEach(function (a) {
+              nearAtoms.filter(polar).forEach(function (b) {
+                var d = dist(a, b);
+                if (d > 2.2 && d <= 3.5 && !shareMetal(a, b)) viewer.addCylinder({start:{x:a.x,y:a.y,z:a.z}, end:{x:b.x,y:b.y,z:b.z},
+                  radius:0.06, dashed:true, dashLength:0.2, gapLength:0.15, color:'#d98200', fromCap:1, toCap:1});
+              });
+            });
+            if (on('labels')) {
+              var seen = {};
+              nearAtoms.forEach(function (a) {
+                var key = a.chain + a.resi + (a.icode || '');
+                if (!seen[key] || a.atom === 'CA') seen[key] = a;
+              });
+              Object.keys(seen).forEach(function (k) {
+                var a = seen[k];
+                viewer.addLabel(a.resn + ' ' + a.resi, {position:{x:a.x,y:a.y,z:a.z}, fontSize:11, fontColor:'#223',
+                  backgroundColor:'white', backgroundOpacity:0.7, padding:1, inFront:true});
+              });
+            }
+            viewer.render();
+          }
+          if (ligAtoms.length) {
+            draw(); viewer.zoomTo(lig); viewer.zoom(ligAtoms.length > 1 ? 0.75 : 0.4); viewer.render();
+            ['labels','contacts','cartoon'].forEach(function (id) { document.getElementById(id).onchange = draw; });
+          } else {
+            document.body.textContent = 'This ligand copy has no coordinates in the file.';
+          }
+        </script></body></html>
+        """
+    }
+
     /// Wraps an SVG (or any HTML fragment) so it scales to fit.
     static func fitted(_ fragment: String) -> String {
         """
@@ -68,6 +135,22 @@ enum MoleculeHTML {
         <style>html,body{margin:0;height:100%;background:white;display:flex;align-items:center;justify-content:center}
         svg,img{max-width:100%;max-height:100%;width:100%;height:100%}</style></head>
         <body>\(fragment)</body></html>
+        """
+    }
+
+    /// An SVG cropped to what is drawn in it, for drawings with wide margins. `small` keeps one
+    /// with almost nothing in it (a single ion) from filling the pane.
+    static func cropped(_ svg: String, small: Bool = false) -> String {
+        """
+        <!doctype html><html><head><meta charset="utf-8">
+        <style>html,body{margin:0;height:100%;background:white;display:flex;align-items:center;justify-content:center}
+        svg{width:\(small ? "90px" : "92%");height:\(small ? "90px" : "92%")}</style></head>
+        <body>\(svg)<script>
+          var s = document.querySelector('svg');
+          s.querySelectorAll('rect').forEach(function (r) { r.remove(); });      // the page background
+          var b = s.getBBox(), m = 30;
+          if (b.width && b.height) s.setAttribute('viewBox', [b.x-m, b.y-m, b.width+2*m, b.height+2*m].join(' '));
+        </script></body></html>
         """
     }
 

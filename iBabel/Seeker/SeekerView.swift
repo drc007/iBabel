@@ -22,6 +22,13 @@ enum SeekerService: String, CaseIterable, Identifiable {
     }
 }
 
+/// What the right-hand pane shows for a PDB entry.
+enum PDBView: String, CaseIterable, Identifiable {
+    case image = "Image", structure3D = "3D", ligand2D = "Ligand 2D", site = "Binding site"
+    var id: String { rawValue }
+    var needsLigand: Bool { self == .ligand2D || self == .site }
+}
+
 struct InfoRow: Identifiable, Hashable {
     let id = UUID(); let label: String; let value: String
 
@@ -57,11 +64,24 @@ final class SeekerViewModel: TaskViewModel {
     @Published var pdbEntries: [RCSB.Entry] = []
     @Published var pdbSelection: RCSB.Entry.ID?
     @Published var pdbTotal = 0
+    @Published var pdbView = PDBView.image
+    /// Ligands of the selected entry; nil until they have loaded.
+    @Published var pdbLigands: [RCSB.Ligand]?
+    @Published var pdbLigandID = ""
+    @Published var pdbCopyID = ""
+    private var ligandTask: Task<Void, Never>?
+    private var pdbViewTask: Task<Void, Never>?
+    /// Coordinates of the last entry viewed in 3D, so switching views doesn't download them again.
+    private var pdbCoordinates: (id: String, data: RCSB.Coordinates)?
+
+    var pdbLigand: RCSB.Ligand? { pdbLigands?.first { $0.id == pdbLigandID } }
 
     func clear() {
         info = []; names = []; viewer3DHTML = nil; pageURL = nil; currentSmiles = ""
         chemblResults = []; chemblSelection = nil; chemblActivities = []
         unichemSources = []; pdbEntries = []; pdbSelection = nil; pdbTotal = 0
+        ligandTask?.cancel(); pdbViewTask?.cancel()
+        pdbLigands = nil; pdbLigandID = ""; pdbCopyID = ""
         imageHTML = MoleculeHTML.message("Searching…")
     }
 
@@ -222,12 +242,87 @@ final class SeekerViewModel: TaskViewModel {
 
     func showPDBSelection() {
         guard let id = pdbSelection, let e = pdbEntries.first(where: { $0.id == id }) else { return }
-        let pairs: [(String, String?)] = [("PDB ID", e.id), ("Title", e.title), ("Method", e.method),
-                                          ("Resolution", e.resolution), ("Released", e.released)]
-        info = InfoRow.rows(pairs)
         pageURL = e.pageURL
-        currentSmiles = ""
-        imageHTML = MoleculeHTML.image(urls: RCSB.imageURLs(e.id))
+        pdbLigands = nil; pdbLigandID = ""; pdbCopyID = ""
+        showPDBView()
+        ligandTask?.cancel()
+        ligandTask = Task {
+            do {
+                let ligands = try await RCSB.ligands(id)
+                guard !Task.isCancelled, pdbSelection == id else { return }
+                pdbLigands = ligands
+                pdbLigandID = ligands.first?.id ?? ""
+                pdbCopyID = ligands.first?.copies.first?.id ?? ""
+                showPDBView(ligandsArrived: true)
+            } catch {
+                guard !Task.isCancelled, pdbSelection == id else { return }
+                appendLog("Ligands of \(id): \(error.localizedDescription)")
+                pdbLigands = []
+                showPDBView(ligandsArrived: true)
+            }
+        }
+    }
+
+    func ligandChosen() {
+        pdbCopyID = pdbLigand?.copies.first?.id ?? ""
+        showPDBView()
+    }
+
+    /// Fills the details table and the right-hand pane for the selected entry, ligand and view.
+    /// With `ligandsArrived`, a view that doesn't show a ligand is left as it is.
+    func showPDBView(ligandsArrived: Bool = false) {
+        guard let id = pdbSelection, let e = pdbEntries.first(where: { $0.id == id }) else { return }
+        let ligand = pdbLigand
+        currentSmiles = ligand?.smiles ?? ""
+        info = InfoRow.rows([
+            ("PDB ID", e.id), ("Title", e.title), ("Method", e.method), ("Resolution", e.resolution), ("Released", e.released),
+            ("Ligands", pdbLigands.map { $0.isEmpty ? "none" : $0.map(\.id).joined(separator: ", ") }),
+            ("Ligand", ligand?.id), ("Ligand name", ligand?.name), ("Formula", ligand?.formula),
+            ("MW", ligand?.weight.map { String(format: "%.2f", $0) }),
+            ("SMILES", ligand?.smiles), ("InChIKey", ligand?.inchiKey)])
+
+        if ligandsArrived && !pdbView.needsLigand { return }
+        pdbViewTask?.cancel()
+        if pdbView == .image { imageHTML = MoleculeHTML.image(urls: RCSB.imageURLs(id)); return }
+        if pdbView.needsLigand {
+            guard pdbLigands != nil else { imageHTML = MoleculeHTML.message("Loading ligands…"); return }
+            guard let ligand else { imageHTML = MoleculeHTML.message("\(id) has no ligands"); return }
+            if pdbView == .ligand2D {
+                imageHTML = MoleculeHTML.message("Loading drawing…")
+                pdbViewTask = Task {
+                    // RCSB's drawing, or Open Babel's if it isn't available.
+                    var svg = try? await RCSB.ligandDrawing(ligand)
+                    if svg == nil, !Task.isCancelled, !ligand.smiles.isEmpty { svg = try? await Depiction.svg(smiles: ligand.smiles) }
+                    guard !Task.isCancelled else { return }
+                    imageHTML = svg.map { MoleculeHTML.cropped($0, small: ligand.kind == .ion) }
+                        ?? MoleculeHTML.message("No drawing of \(ligand.id) available")
+                }
+                return
+            }
+        }
+        let copy = ligand.flatMap { l in l.copies.first { $0.id == pdbCopyID } ?? l.copies.first }
+        if pdbView == .site && copy == nil { imageHTML = MoleculeHTML.message("No coordinates for this ligand"); return }
+        imageHTML = MoleculeHTML.message("Loading 3D structure…")
+        let view = pdbView
+        pdbViewTask = Task {
+            do {
+                let data: RCSB.Coordinates
+                if let cached = pdbCoordinates, cached.id == id { data = cached.data }
+                else { data = try await RCSB.coordinates(id) }
+                guard !Task.isCancelled else { return }
+                pdbCoordinates = (id, data)
+                if view == .site, let ligand, let copy {
+                    imageHTML = MoleculeHTML.bindingSite(data.text, format: data.format, ligand: ligand.id,
+                                                         chain: copy.chain, residue: copy.residue)
+                } else {
+                    imageHTML = MoleculeHTML.viewer3D(data.text, format: data.format, style: "cartoon")
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                appendLog("3D structure of \(id): \(error.localizedDescription)")
+                imageHTML = MoleculeHTML.message("Could not load the 3D structure")
+            }
+        }
     }
 
     // MARK: Actions
@@ -246,17 +341,6 @@ final class SeekerViewModel: TaskViewModel {
     func show3D() {
         perform("Getting 3D structure") {
             switch self.service {
-            case .pdb:
-                guard let id = self.pdbSelection, let url = RCSB.fileURL(id, format: "pdb") else { return }
-                do {
-                    let pdb = try await WebService.getText(url)
-                    self.viewer3DHTML = MoleculeHTML.viewer3D(pdb, format: "pdb", style: "cartoon")
-                } catch WebServiceError.notFound {
-                    // Large structures are only available as mmCIF.
-                    guard let cifURL = RCSB.fileURL(id, format: "cif") else { return }
-                    let cif = try await WebService.getText(cifURL)
-                    self.viewer3DHTML = MoleculeHTML.viewer3D(cif, format: "cif", style: "cartoon")
-                }
             case .cir:
                 let sdf = try await CIR.sdf3D(self.query.trimmingCharacters(in: .whitespaces))
                 self.viewer3DHTML = MoleculeHTML.viewer3D(sdf, format: "sdf")
@@ -314,6 +398,7 @@ struct SeekerView: View {
                 }
                 .frame(minWidth: 460)
                 VStack(spacing: 8) {
+                    if model.service == .pdb && model.pdbSelection != nil { pdbViewControls }
                     if let html = model.viewer3DHTML {
                         HTMLView(html: html).border(Color(nsColor: .separatorColor))
                         Button("Back to 2D") { model.viewer3DHTML = nil }
@@ -321,10 +406,10 @@ struct SeekerView: View {
                         HTMLView(html: model.imageHTML).border(Color(nsColor: .separatorColor))
                     }
                     HStack {
-                        Button("View in 3D") { model.show3D() }
-                            .disabled(model.service == .pdb ? model.pdbSelection == nil
-                                      : (model.service == .cir ? model.info.isEmpty : model.currentSmiles.isEmpty))
-                        if model.service == .pdb {
+                        if model.service != .pdb {
+                            Button("View in 3D") { model.show3D() }
+                                .disabled(model.service == .cir ? model.info.isEmpty : model.currentSmiles.isEmpty)
+                        } else {
                             Button("Save PDB") { model.downloadPDB(format: "pdb") }.disabled(model.pdbSelection == nil)
                             Button("Save mmCIF") { model.downloadPDB(format: "cif") }.disabled(model.pdbSelection == nil)
                         }
@@ -348,9 +433,39 @@ struct SeekerView: View {
             try? await Task.sleep(nanoseconds: 200_000_000)
             model.search()
             while model.isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
-            if parts.count > 2 && parts[2] == "3d" { model.show3D() }
+            guard parts.count > 2 else { return }
+            if svc != .pdb { if parts[2] == "3d" { model.show3D() }; return }
+            // PDB: "3d", "ligand" or "site", with an optional ligand ID as the fourth part.
+            while model.pdbLigands == nil && model.pdbSelection != nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+            if parts.count > 3 { model.pdbLigandID = parts[3]; model.ligandChosen() }
+            model.pdbView = ["3d": .structure3D, "ligand": .ligand2D, "site": .site][parts[2]] ?? .image
         }
         #endif
+    }
+
+    /// View switcher for a PDB entry, with ligand and copy pickers for the ligand views.
+    @ViewBuilder private var pdbViewControls: some View {
+        Picker("", selection: $model.pdbView) {
+            ForEach(PDBView.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 400)
+        .onChange(of: model.pdbView) { _ in model.showPDBView() }
+        if model.pdbView.needsLigand, let ligands = model.pdbLigands, !ligands.isEmpty {
+            HStack {
+                Picker("Ligand", selection: Binding(get: { model.pdbLigandID },
+                                                    set: { model.pdbLigandID = $0; model.ligandChosen() })) {
+                    ForEach(ligands) { Text($0.label).tag($0.id) }
+                }
+                .frame(maxWidth: 200)
+                if model.pdbView == .site, let copies = model.pdbLigand?.copies, copies.count > 1 {
+                    Picker("Copy", selection: Binding(get: { model.pdbCopyID },
+                                                      set: { model.pdbCopyID = $0; model.showPDBView() })) {
+                        ForEach(copies) { Text($0.label).tag($0.id) }
+                    }
+                    .frame(maxWidth: 240)
+                }
+            }
+        }
     }
 
     @ViewBuilder private var serviceOptions: some View {
