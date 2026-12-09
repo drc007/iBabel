@@ -1097,3 +1097,217 @@ final class SaltStripperTests: XCTestCase {
         XCTAssertEqual(ToolsViewModel.parentOutputPath(for: URL(fileURLWithPath: "/d/lib.smi")), "/d/lib_parent.smi")
     }
 }
+
+final class StandardiserTests: XCTestCase {
+    private var obabel: URL { get throws {
+        guard let url = OpenBabel.obabelURL else { throw XCTSkip("obabel not installed") }
+        return url
+    } }
+
+    private func tempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ibabel-std-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir
+    }
+
+    /// 2D molfile from SMILES (Open Babel), kekulé.
+    private func mol(_ smiles: String) async throws -> Standardiser.Mol {
+        let r = try await ProcessRunner.run(try obabel, ["-ismi", "-", "--gen2D", "-osdf"], stdin: Data("\(smiles) t\n".utf8))
+        return try XCTUnwrap(Standardiser.Mol(r.output), "no molfile for \(smiles)")
+    }
+
+    private func canonical(_ smiles: String) async throws -> String {
+        let r = try await ProcessRunner.run(try obabel, ["-ismi", "-", "-ocan"], stdin: Data("\(smiles)\n".utf8))
+        return String(r.output.split(whereSeparator: { $0 == "\t" || $0 == " " || $0 == "\n" }).first ?? "")
+    }
+
+    private func canonical(_ m: Standardiser.Mol) async throws -> String {
+        let r = try await ProcessRunner.run(try obabel, ["-isdf", "-", "-ocan"], stdin: Data(m.text().utf8))
+        return String(r.output.split(whereSeparator: { $0 == "\t" || $0 == " " || $0 == "\n" }).first ?? "")
+    }
+
+    /// Standardises `input` and compares canonical SMILES with `expected`.
+    private func assertStandardises(_ input: String, _ expected: String, rule: String? = nil,
+                                    file: StaticString = #filePath, line: UInt = #line) async throws {
+        var m = try await mol(input)
+        let changes = Standardiser.standardise(&m)
+        let got = try await canonical(m)
+        let want = try await canonical(expected)
+        XCTAssertEqual(got, want, "\(input): changes \(changes)", file: file, line: line)
+        if let rule { XCTAssertTrue(changes.contains(rule), "\(input): \(changes) lacks \(rule)", file: file, line: line) }
+    }
+
+    func testNormalisationRules() async throws {
+        try await assertStandardises("CN(=O)=O", "C[N+](=O)[O-]", rule: "Nitro to N+(O-)=O")
+        try await assertStandardises("c1ccccc1N#N", "N#[N+]c1ccccc1", rule: "Diazonium N")
+        try await assertStandardises("CN(C)(C)C", "C[N+](C)(C)C", rule: "Quaternary N")
+        try await assertStandardises("CO=C", "C[O+]=C", rule: "Trivalent O")
+        try await assertStandardises("CS(C)=O", "C[S+](C)[O-]", rule: "Sulfoxide to -S+(O-)")
+        try await assertStandardises("CC(O)=N", "CC(N)=O", rule: "Bad amide tautomer1")
+        try await assertStandardises("CC(O)=NC", "CNC(C)=O", rule: "Bad amide tautomer2")
+        try await assertStandardises("C[N-][N+]#N", "CN=[N+]=[N-]", rule: "Odd azide")
+        // Nothing to change.
+        try await assertStandardises("CC(=O)Nc1ccc(O)cc1", "CC(=O)Nc1ccc(O)cc1")
+        try await assertStandardises("C1CC1C(=O)N", "C1CC1C(=O)N")
+        // Ring C=N with OH (a lactim) is not an amide tautomer to fix.
+        try await assertStandardises("OC1=NCCC1", "OC1=NCCC1")
+    }
+
+    func testUncharge() async throws {
+        try await assertStandardises("[NH3+]CCC", "CCCN", rule: "uncharged")
+        try await assertStandardises("CC(=O)[O-]", "CC(=O)O", rule: "uncharged")
+        try await assertStandardises("CC(=O)[O-].[Na+]", "CC(=O)[O-].[Na+]")
+        try await assertStandardises("C[N+](C)(C)CCC[O-]", "C[N+](C)(C)CCC[O-]")
+        try await assertStandardises("[O-]C(C[N+](C)(C)C)CC(=O)[O-]", "C[N+](C)(C)CC(O)CC(=O)[O-]")
+        try await assertStandardises("C[NH3+].[Cl-]", "CN.Cl")
+        try await assertStandardises("[NH3+]CC(=O)[O-]", "NCC(=O)O")
+        try await assertStandardises("[O-][N+](=O)[O-]", "O[N+](=O)[O-]")
+        try await assertStandardises("c1ccccc1[N+](=O)[O-]", "c1ccccc1[N+](=O)[O-]")
+        try await assertStandardises("C[n+]1ccccc1.[I-]", "C[n+]1ccccc1.[I-]")
+        try await assertStandardises("CCO[Na]", "CC[O-].[Na+]", rule: "alkali metal bonds broken")
+    }
+
+    func testTartrateAndStereoHydrogens() async throws {
+        try await assertStandardises("O=C(O)[C@H](O)[C@@H](O)C(=O)O", "O=C(O)C(O)C(O)C(=O)O", rule: "tartrate stereo flattened")
+        // Part of a larger molecule: kept.
+        try await assertStandardises("O=C(OC)[C@H](O)[C@@H](O)C(=O)O", "O=C(OC)[C@H](O)[C@@H](O)C(=O)O")
+        // Explicit hydrogens go, stereochemistry stays.
+        var m = try await mol("[H]OC([H])([H])[C@@H](N)C")
+        XCTAssertTrue(m.atoms.contains { $0.symbol == "H" })
+        _ = Standardiser.standardise(&m)
+        let got = try await canonical(m)
+        let want = try await canonical("OC[C@@H](N)C")
+        XCTAssertEqual(got, want)
+    }
+
+    func testStraightenTripleBond() throws {
+        // C1–C2≡C3–C4 with C4 bent 60° off the line.
+        let mb = """
+        bent
+          test
+
+          4  3  0  0  0  0  0  0  0  0999 V2000
+            0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+            1.5000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+            2.7000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+            3.4500    1.2990    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+          1  2  1  0  0  0  0
+          2  3  3  0  0  0  0
+          3  4  1  0  0  0  0
+        M  END
+        $$$$
+
+        """
+        var m = try XCTUnwrap(Standardiser.Mol(mb))
+        XCTAssertTrue(Standardiser.straighten(&m))
+        XCTAssertEqual(m.atoms[3].x, 4.2, accuracy: 0.001)
+        XCTAssertEqual(m.atoms[3].y, 0, accuracy: 0.001)
+        var again = try XCTUnwrap(Standardiser.Mol(m.text()))
+        XCTAssertFalse(Standardiser.straighten(&again))
+    }
+
+    func testChecks() async throws {
+        let clean = try await mol("CC(=O)Nc1ccc(O)cc1")
+        XCTAssertEqual(Standardiser.check(clean.text(), mol: clean).filter { $0.penalty > 0 }, [])
+        // 3D coordinates.
+        let r3 = try await ProcessRunner.run(try obabel, ["-ismi", "-", "--gen3d", "-osdf"], stdin: Data("CCO t\n".utf8))
+        let m3 = try XCTUnwrap(Standardiser.Mol(r3.output))
+        XCTAssertTrue(Standardiser.check(r3.output, mol: m3).contains { $0.penalty == 6 && $0.message.contains("3D") })
+        // Polymer brackets.
+        let poly = clean.text().replacingOccurrences(of: "M  END", with: "M  STY  1   1 SRU\nM  END")
+        XCTAssertTrue(Standardiser.check(poly, mol: Standardiser.Mol(poly)).contains { $0.message == "polymer information in mol file" })
+        // V3000 and unreadable.
+        XCTAssertEqual(Standardiser.check("x\n\n\n  0  0  0     0  0            999 V3000\nM  END\n", mol: nil).map(\.penalty), [6])
+        XCTAssertEqual(Standardiser.check("junk\n", mol: nil).map(\.penalty), [7])
+        // Radicals: methyl is not allowed, nitric oxide is.
+        let ethane = try await mol("CC")
+        let ethyl = ethane.text().replacingOccurrences(of: "M  END", with: "M  RAD  1   2   2\nM  END")
+        XCTAssertTrue(Standardiser.check(ethyl, mol: Standardiser.Mol(ethyl)).contains { $0.message.contains("radical") })
+        let no = try await mol("N=O")
+        let nitricOxide = no.text().replacingOccurrences(of: "M  END", with: "M  RAD  1   1   2\nM  END")
+        XCTAssertEqual(Standardiser.Mol(nitricOxide)?.atoms[0].radical, 2)
+        XCTAssertFalse(Standardiser.check(nitricOxide, mol: Standardiser.Mol(nitricOxide)).contains { $0.message.contains("radical") })
+        // Overlapping atoms: all at the origin.
+        let zero = try await mol("CCO")
+        var z = zero
+        for i in z.atoms.indices { z.move(i, x: 0, y: 0) }
+        XCTAssertTrue(Standardiser.check(z.text(), mol: Standardiser.Mol(z.text())).contains { $0.message == "all atoms have zero coordinates" })
+        // MolVS information.
+        let salt = try await mol("CC(=O)[O-].[Na+].[2H]C")
+        let info = Standardiser.check(salt.text(), mol: salt).filter { $0.penalty == 0 }.map(\.message)
+        XCTAssertTrue(info.contains("Molecule contains isotope 2H"), "\(info)")
+        // InChI warnings.
+        XCTAssertEqual(Standardiser.inchiIssues(inchi: "InChI=1S/C6H15/c1-6(2,3,4)5/h1-5H3", warnings: ["Accepted unusual valence(s): C(5)"], mol: nil),
+                       [Standardiser.Issue(penalty: 6, message: "InChI: Accepted unusual valence(s)")])
+        XCTAssertEqual(Standardiser.inchiIssues(inchi: nil, warnings: [], mol: nil).first?.penalty, 7)
+        let iron = try await mol("[Fe+2].[Cl-].[Cl-]"), zinc = try await mol("[Zn+2].[Cl-].[Cl-]")
+        XCTAssertTrue(Standardiser.excluded(iron))
+        XCTAssertFalse(Standardiser.excluded(zinc))
+    }
+
+    func testRunWritesOutputAndRejects() async throws {
+        let dir = try tempDir()
+        let smiles = dir.appendingPathComponent("in.smi")
+        try "CN(=O)=O nitro\nC[NH3+].[Cl-] salt\nCC(=O)Nc1ccc(O)cc1 clean\nO.CCO.OCC(=O)O hydrate\n".write(to: smiles, atomically: true, encoding: .utf8)
+        let sdf = dir.appendingPathComponent("in.sdf")
+        _ = try await ProcessRunner.run(try obabel, [smiles.path, "-O", sdf.path, "--gen2D"])
+        // Add a 3D record, which must be rejected.
+        let r3 = try await ProcessRunner.run(try obabel, ["-ismi", "-", "--gen3d", "-osdf"], stdin: Data("CCO three_d\n".utf8))
+        try (String(contentsOf: sdf, encoding: .utf8) + r3.output).write(to: sdf, atomically: true, encoding: .utf8)
+        let out = dir.appendingPathComponent("in_std.sdf")
+        let rejects = Standardiser.rejectsURL(for: out)
+        XCTAssertEqual(rejects.lastPathComponent, "in_rejects.sdf")
+        let salts = try XCTUnwrap(SaltStripper.defaultListURL(.salts)), solvents = try XCTUnwrap(SaltStripper.defaultListURL(.solvents))
+        let o = Standardiser.Options(input: sdf, output: out, rejects: rejects, sdf: true, standardise: true, parent: true,
+                                     saltList: salts, solventList: solvents, obabel: try obabel, workers: 2)
+        let outcome = try await Standardiser.run(o) { _ in }
+        XCTAssertEqual(outcome.summary.records, 5)
+        XCTAssertEqual(outcome.summary.accepted, 4)
+        XCTAssertEqual(outcome.summary.rejected, 1)
+        let written = try String(contentsOf: out, encoding: .utf8)
+        let rejected = try String(contentsOf: rejects, encoding: .utf8)
+        XCTAssertTrue(rejected.hasPrefix("three_d"))
+        XCTAssertFalse(written.contains("three_d"))
+        let r = try await ProcessRunner.run(try obabel, ["-isdf", out.path, "-ocan"])
+        let lines = r.output.split(separator: "\n").map { $0.split(separator: "\t").map(String.init) }
+        let got = Dictionary(uniqueKeysWithValues: lines.map { ($0[1], $0[0]) })
+        let expected = ["nitro": "C[N+](=O)[O-]", "salt": "CN", "clean": "CC(=O)Nc1ccc(O)cc1", "hydrate": "OCC(=O)O"]
+        for (k, v) in expected {
+            let want = try await canonical(v)
+            XCTAssertEqual(got[k], want, k)
+        }
+        XCTAssertTrue(written.contains("<max_penalty>"))
+        XCTAssertTrue(written.contains("Nitro to N+(O-)=O"))
+        // Re-running gives the same file.
+        let first = try Data(contentsOf: out)
+        _ = try await Standardiser.run(o) { _ in }
+        XCTAssertEqual(try Data(contentsOf: out), first)
+    }
+
+    func testSmilesRun() async throws {
+        let dir = try tempDir()
+        let smiles = dir.appendingPathComponent("in.smi")
+        try "CS(C)=O dmso\nC[NH3+].[Cl-] salt\nnot_a_smiles bad\n".write(to: smiles, atomically: true, encoding: .utf8)
+        let out = dir.appendingPathComponent("in_std.smi")
+        let o = Standardiser.Options(input: smiles, output: out, rejects: Standardiser.rejectsURL(for: out), sdf: false,
+                                     standardise: true, parent: false, addFields: false, obabel: try obabel, workers: 1)
+        let outcome = try await Standardiser.run(o) { _ in }
+        XCTAssertEqual(outcome.summary.rejected, 1)
+        let lines = try String(contentsOf: out, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(lines.count, 2)
+        let want = try await canonical("C[S+](C)[O-]")
+        XCTAssertEqual(String(lines[0]), want + " dmso")
+        XCTAssertTrue(lines[1].hasSuffix(" salt"))
+    }
+}
+
+extension StandardiserTests {
+    func testChEMBLCasesLeftAlone() async throws {
+        // Sulfoximine: the sulfoxide rule would need an extra hydrogen on S+, so it is not applied.
+        try await assertStandardises("CS(C)(=O)=NC(=O)c1ccccc1", "CS(C)(=O)=NC(=O)c1ccccc1")
+        try await assertStandardises("CS(=O)=NC(=O)c1ccccc1", "CS(=O)=NC(=O)c1ccccc1")   // sulfinimide: S has an implicit H
+        // More fixed positive charges than anions: the sulfonate stays.
+        try await assertStandardises("C[n+]1ccccc1CC[N+](C)(C)CCS(=O)(=O)[O-]", "C[n+]1ccccc1CC[N+](C)(C)CCS(=O)(=O)[O-]")
+    }
+}

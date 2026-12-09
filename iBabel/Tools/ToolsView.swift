@@ -31,6 +31,7 @@ final class ToolsViewModel: TaskViewModel {
     @Published var sampleEstimateTime = Date()
     @Published var duplicateRows: [DuplicateCheck.Duplicate] = []
     @Published var stripRows: [SaltStripper.Changed] = []
+    @Published var standardiseRows: [Standardiser.Row] = []
     /// Entries in the user's salt and solvent lists (shown on the form).
     @Published var listCounts: [SaltStripper.ListKind: Int] = [:]
 
@@ -70,6 +71,7 @@ final class ToolsViewModel: TaskViewModel {
         case .randomSelection: return Self.randomOutputPath(for: url, count: settings.sampleSize)
         case .duplicates: return Self.duplicatesOutputPath(for: url, delete: settings.deleteDuplicates)
         case .stripSalts: return Self.parentOutputPath(for: url)
+        case .standardise: return Standardiser.outputPath(for: url)
         default: return nil
         }
     }
@@ -128,13 +130,14 @@ final class ToolsViewModel: TaskViewModel {
 
     func clearResults() {
         textOutput = ""; propertyRows = []; energyRows = []; distanceRows = []
-        sampleRows = []; sampleProgress = nil; sampleSecondsLeft = nil; duplicateRows = []; stripRows = []
+        sampleRows = []; sampleProgress = nil; sampleSecondsLeft = nil; duplicateRows = []; stripRows = []; standardiseRows = []
     }
 
     func run() {
         if selected == .randomSelection { randomSelection(); return }
         if selected == .duplicates { duplicateCheck(); return }
         if selected == .stripSalts { stripSaltsAndSolvents(); return }
+        if selected == .standardise { validateAndStandardise(); return }
         guard let kind = selected, Alerts.requireObabel() else { return }
         let s = settings
         let cmd: (tool: String, args: [String], stdoutToFile: Bool)
@@ -467,6 +470,96 @@ final class ToolsViewModel: TaskViewModel {
         }
     }
 
+    // MARK: Validate and standardise
+
+    func validateAndStandardise() {
+        let s = settings
+        let options: Standardiser.Options
+        do {
+            guard !s.inputPath.isEmpty else { throw ToolSettings.BuildError.missing("an input file") }
+            guard !s.outputPath.isEmpty else { throw ToolSettings.BuildError.missing("an output file") }
+            let input = URL(fileURLWithPath: s.inputPath)
+            let output = URL(fileURLWithPath: s.outputPath)
+            let rejects = Standardiser.rejectsURL(for: output)
+            guard input.standardizedFileURL != output.standardizedFileURL, input.standardizedFileURL != rejects.standardizedFileURL else {
+                throw ToolSettings.BuildError.missing("an output file different from the input")
+            }
+            options = Standardiser.Options(
+                input: input, output: output, rejects: rejects, sdf: try RandomSelection.isSDF(input),
+                standardise: s.stdStandardise, parent: s.stdParent, inchiChecks: s.stdInChI, addFields: s.stdFields,
+                rejectPenalty: s.stdRejectPenalty,
+                saltList: try SaltStripper.userListURL(.salts), solventList: try SaltStripper.userListURL(.solvents),
+                existingFields: sampleFields, obabel: OpenBabel.obabelURL)
+        } catch {
+            status = error.localizedDescription; return
+        }
+        guard Alerts.requireObabel() else { return }
+        refreshListCounts()
+
+        clearResults()
+        let est = Standardiser.estimate(fileSize: RandomSelection.fileSize(options.input), inchi: options.inchiChecks)
+        let steps = ["validate", options.standardise ? "standardise" : nil, options.parent ? "parent" : nil].compactMap { $0 }
+        appendLog("Validate and standardise \(options.input.lastPathComponent) (\(steps.joined(separator: ", "))). Estimated ≈ \(Self.duration(est)).")
+        sampleProgress = RandomSelection.Progress(phase: .indexing, fraction: 0, secondsLeft: est)
+        sampleSecondsLeft = est
+        sampleEstimateTime = Date()
+
+        perform("Standardising") {
+            do {
+                let outcome = try await Standardiser.run(options) { p in
+                    Task { @MainActor in self.showProgress(p) }
+                }
+                self.sampleProgress = nil
+                self.standardiseRows = outcome.rows
+                #if DEBUG
+                FileHandle.standardError.write(Data("DONE \(Date().timeIntervalSince1970)\n".utf8))
+                #endif
+                self.textOutput = self.standardiseSummary(outcome.summary, options: options)
+                let s = outcome.summary
+                self.status = "\(s.accepted.formatted()) written, \(s.rejected.formatted()) rejected"
+            } catch is CancellationError {
+                let checked = self.sampleProgress?.examined ?? 0
+                self.sampleProgress = nil
+                self.textOutput = checked > 0 ? "Cancelled after \(checked.formatted()) records. No file was written."
+                                              : "Cancelled while indexing the file. No file was written."
+                throw CancellationError()
+            }
+        }
+    }
+
+    private func standardiseSummary(_ s: Standardiser.Summary, options o: Standardiser.Options) -> String {
+        func secs(_ t: Double) -> String { String(format: "%.1f s", t) }
+        func records(_ n: Int) -> String { "\(n.formatted()) record\(n == 1 ? "" : "s")" }
+        func top(_ d: [String: Int], _ k: Int) -> String {
+            d.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(k)
+                .map { "\($0.key) \($0.value.formatted())" }.joined(separator: ", ")
+        }
+        var lines = [
+            "\(s.accepted.formatted()) records written to \(o.output.path)",
+            s.rejected > 0 ? "\(records(s.rejected)) with a penalty of \(o.rejectPenalty) or more written to \(o.rejects.path)"
+                           : "No records rejected (penalty \(o.rejectPenalty) or more)",
+            "Records in file:     \(s.records.formatted())  (indexed in \(secs(s.indexSeconds)))",
+        ]
+        if o.standardise { lines.append("Standardised:        \(records(s.standardised)) changed") }
+        if o.parent { lines.append("Parent:              \(records(s.parentChanged)) changed") }
+        lines.append("Unchanged:           \(records(s.unchanged))")
+        if s.excluded > 0 { lines.append("Excluded:            \(records(s.excluded)) with metals or more than 7 boron atoms (checked, not standardised)") }
+        if s.kekulised > 0 { lines.append("Kekulised:           \(records(s.kekulised)) with aromatic bonds (by Open Babel)") }
+        let problems = s.issues.filter { !$0.key.hasPrefix("0 ") }, info = s.issues.filter { $0.key.hasPrefix("0 ") }
+        if !problems.isEmpty { lines.append("Issues (penalty):    " + top(problems, 8)) }
+        if !info.isEmpty { lines.append("Information:         " + top(info, 8)) }
+        if !s.rules.isEmpty { lines.append("Changes:             " + top(s.rules, 12)) }
+        if !s.removed.isEmpty { lines.append("Most removed:        " + top(s.removed, 8)) }
+        if !s.unreadableEntries.isEmpty {
+            lines.append("List entries Open Babel could not read (ignored): " + s.unreadableEntries.joined(separator: "; "))
+        }
+        lines.append("Processed in \(secs(s.processSeconds))." + (o.addFields ? " Every record has <chembl_issues>, <max_penalty> and <std_changes> fields." : ""))
+        if s.records > Standardiser.rowLimit && s.records - s.unchanged > Standardiser.rowLimit {
+            lines.append("The table shows the first \(Standardiser.rowLimit.formatted()) records with issues or changes.")
+        }
+        return lines.joined(separator: "\n")
+    }
+
     private func stripSummary(_ s: SaltStripper.Summary, options o: SaltStripper.Options) -> String {
         func secs(_ t: Double) -> String { String(format: "%.1f s", t) }
         func records(_ n: Int) -> String { "\(n.formatted()) record\(n == 1 ? "" : "s")" }
@@ -677,7 +770,16 @@ struct ToolsView: View {
                 model.settings.neutralise = on.contains("neutralise")
                 model.settings.addParentFields = on.contains("fields")
             }
-            if [.randomSelection, .duplicates, .stripSalts].contains(kind) { try? await Task.sleep(nanoseconds: 500_000_000) }   // field detection
+            // IBABEL_STD="standardise|parent|inchi|fields|<reject penalty>" sets validate-and-standardise.
+            if kind == .standardise, let st = ProcessInfo.processInfo.environment["IBABEL_STD"] {
+                let on = Set(st.components(separatedBy: "|"))
+                model.settings.stdStandardise = on.contains("standardise")
+                model.settings.stdParent = on.contains("parent")
+                model.settings.stdInChI = on.contains("inchi")
+                model.settings.stdFields = on.contains("fields")
+                if let p = on.compactMap({ Int($0) }).first { model.settings.stdRejectPenalty = p }
+            }
+            if [.randomSelection, .duplicates, .stripSalts, .standardise].contains(kind) { try? await Task.sleep(nanoseconds: 500_000_000) }   // field detection
             model.run()
         }
         #endif
@@ -705,7 +807,7 @@ extension ToolsView {
     @ViewBuilder private var sidebarSections: some View {
         Section("Open Babel operations") { ForEach(ToolKind.obabelOps) { row($0) } }
         Section("Open Babel programs") { ForEach(ToolKind.programs) { row($0) } }
-        Section("Utilities") { row(.fileUtilities); row(.randomSelection); row(.duplicates); row(.stripSalts) }
+        Section("Utilities") { row(.fileUtilities); row(.randomSelection); row(.duplicates); row(.stripSalts); row(.standardise) }
     }
 
     @ViewBuilder private func row(_ kind: ToolKind) -> some View {
@@ -744,11 +846,11 @@ struct ToolDetail: View {
             }
             Divider()
             form
-            let tracked = kind == .randomSelection || kind == .duplicates || kind == .stripSalts
+            let tracked = kind == .randomSelection || kind == .duplicates || kind == .stripSalts || kind == .standardise
             if tracked, model.isRunning, let p = model.sampleProgress {
                 SelectionProgressRow(progress: p, secondsLeft: model.sampleSecondsLeft, estimatedAt: model.sampleEstimateTime,
                                      total: Int(model.settings.sampleSize) ?? 0, duplicates: kind == .duplicates,
-                                     strip: kind == .stripSalts) {
+                                     strip: kind == .stripSalts || kind == .standardise) {
                     model.cancel()
                 }
             }
@@ -769,6 +871,7 @@ struct ToolDetail: View {
         case .randomSelection: return "Select"
         case .duplicates: return "Check"
         case .stripSalts: return "Strip"
+        case .standardise: return "Check"
         default: return "Run"
         }
     }
@@ -949,6 +1052,9 @@ struct ToolDetail: View {
         case .stripSalts:
             stripForm
 
+        case .standardise:
+            standardiseForm
+
         case .fileUtilities:
             HStack {
                 Button("Count lines and records") { model.countFile() }
@@ -1064,6 +1170,42 @@ struct ToolDetail: View {
             .font(.caption).foregroundStyle(.secondary)
     }
 
+    @ViewBuilder private var standardiseForm: some View {
+        let s = $model.settings
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Validate").frame(width: 90, alignment: .trailing)
+                Toggle("InChI checks (valence, stereo; slower)", isOn: s.stdInChI)
+                Stepper("Reject at penalty \(model.settings.stdRejectPenalty) or more", value: s.stdRejectPenalty, in: 2 ... 8)
+                    .padding(.leading, 12)
+                    .help("ChEMBL penalties: 0 information, 2 minor, 5 serious, 6 very serious (3D, polymer, bad valence…), 7 illegal input. 8 rejects nothing.")
+            }
+            HStack {
+                Text("Standardise").frame(width: 90, alignment: .trailing)
+                Toggle("Standardise (ChEMBL rules)", isOn: s.stdStandardise)
+                Toggle("Get parent (remove isotopes, solvents, salts)", isOn: s.stdParent).padding(.leading, 12)
+                Button("Edit Salts…") { model.editList(.salts) }.controlSize(.small)
+                Button("Edit Solvents…") { model.editList(.solvents) }.controlSize(.small)
+            }
+            HStack {
+                Text("Output").frame(width: 90, alignment: .trailing)
+                Picker("", selection: s.stdFields) {
+                    Text("Add fields describing issues and changes").tag(true)
+                    Text("Structure only").tag(false)
+                }
+                .labelsHidden().frame(width: 330, alignment: .leading)
+                .help("Adds <chembl_issues>, <max_penalty> and <std_changes> to each record; SMILES: appended to the title.")
+                if !model.settings.outputPath.isEmpty {
+                    Text("Rejects: " + Standardiser.rejectsURL(for: URL(fileURLWithPath: model.settings.outputPath)).lastPathComponent)
+                        .foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+        }
+        .onAppear { model.refreshListCounts() }
+        Text("ChEMBL checker penalties plus MolVS messages; ChEMBL normalisation and uncharging rules. Tautomers are left as drawn; records with metals are checked, not standardised.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
     @ViewBuilder private func rangeRow(_ title: String, on: Binding<Bool>, lo: Binding<String>, hi: Binding<String>,
                                        source: Binding<RandomSelection.Source>, property: RandomSelection.Property,
                                        smiles: Bool) -> some View {
@@ -1134,6 +1276,23 @@ struct ToolDetail: View {
                         TableColumn("Status") { Text($0.status) }.width(min: 120, ideal: 200)
                     }
                     .frame(minHeight: 170)
+                }
+                LogView(text: model.textOutput).frame(height: 140)
+            }
+        } else if kind == .standardise && (!model.standardiseRows.isEmpty || !model.textOutput.isEmpty) {
+            VStack(spacing: 6) {
+                if !model.standardiseRows.isEmpty {
+                    Table(model.standardiseRows) {
+                        TableColumn("Record") { Text("\($0.index + 1)").monospacedDigit() }.width(60)
+                        TableColumn("Title") { Text($0.title).textSelection(.enabled) }.width(min: 100, ideal: 150)
+                        TableColumn("Penalty") {
+                            Text($0.rejected ? "\($0.penalty) rejected" : "\($0.penalty)").monospacedDigit()
+                                .foregroundStyle($0.rejected ? Color.red : ($0.penalty >= 5 ? Color.orange : Color.primary))
+                        }.width(80)
+                        TableColumn("Issues") { Text($0.issues).textSelection(.enabled).help($0.issues) }.width(min: 160, ideal: 300)
+                        TableColumn("Changes") { Text($0.changes).textSelection(.enabled).help($0.changes) }.width(min: 160, ideal: 300)
+                    }
+                    .frame(minHeight: 190)
                 }
                 LogView(text: model.textOutput).frame(height: 140)
             }

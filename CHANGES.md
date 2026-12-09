@@ -41,6 +41,15 @@
   editing (Edit…, Show in Finder, Restore Defaults). Fragments are found and removed natively;
   only candidate fragments and neutralisable records go to Open Babel, so ChEMBL 37 takes
   about 95 s (`obabel -r`, which just keeps the largest fragment: 22 min).
+  Validate and standardise: the ChEMBL Structure Pipeline (successor to MolVS) without RDKit.
+  ChEMBL checker penalties, plus the MolVS messages (salts and solvents present, net charge,
+  isotopes), with InChI valence and stereo checks from Open Babel. Records at or above a
+  chosen penalty go to a separate rejects file. Standardising removes S-groups, kekulises,
+  removes hydrogens, breaks alkali metal bonds, applies the 12 ChEMBL normalisation rules,
+  uncharges as RDKit's Uncharger does, flattens tartrate stereo and straightens triple bonds.
+  An optional parent step removes isotopes, solvents and salts. Each rule is a graph
+  operation on the connection table, so unchanged records are written byte for byte.
+  ChEMBL 37: 7–10 min, 155 records changed, 183 rejected; re-runs are identical.
 - **Viewer:** record count updates after filter, remove and delete; native record index
   for SD/SMILES; 2D/3D; property and SMARTS filters; export; PubChem name lists; Ketcher editing, whose default action copies the drawing to the SMARTS filter (explicit H removed) rather than editing the record.
 - **Seeker:** UniChem v1 API, CIR, new ChEMBL source, RCSB Search API v2 and Data API, in-app 3D.

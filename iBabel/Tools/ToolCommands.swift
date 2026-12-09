@@ -31,6 +31,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
     case randomSelection = "Random selection"
     case duplicates = "Duplicate check"
     case stripSalts = "Strip salts and solvents"
+    case standardise = "Validate and standardise"
 
     var id: String { rawValue }
 
@@ -56,6 +57,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
         case .randomSelection: return "dice"
         case .duplicates: return "square.on.square"
         case .stripSalts: return "drop.triangle"
+        case .standardise: return "checkmark.seal"
         }
     }
 
@@ -79,6 +81,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
         case .randomSelection: return "Pick a random sample of an SD or SMILES file, optionally only molecules inside a molecular-weight and logP range."
         case .duplicates: return "Find duplicate structures by InChIKey, mark them in a new duplicate field, and optionally remove them, keeping the first occurrence."
         case .stripSalts: return "Write the parent molecule of each record: remove listed salts and solvents (exact matches only, never part of a molecule) and neutralise what is left, as in the ChEMBL Structure Pipeline."
+        case .standardise: return "Check structures and standardise them as the ChEMBL Structure Pipeline (successor to MolVS) does: penalty scores for problems, normalised functional groups, uncharged, and optionally the parent molecule. Serious problems go to a separate rejects file."
         }
     }
 
@@ -215,6 +218,13 @@ struct ToolSettings: Equatable {
     var stripSolvents = true
     var neutralise = true
     var addParentFields = true
+
+    // Validate and standardise
+    var stdStandardise = true
+    var stdParent = false
+    var stdInChI = true
+    var stdFields = true
+    var stdRejectPenalty = 6
 
     static let normalizations = ["No", "ZeroMean", "UnitStd", "ZeroMeanAndUnitStd"]
     static let accuracies = ["1", "2", "5", "10", "15", "20", "30", "36", "45", "60"]
@@ -357,7 +367,7 @@ struct ToolSettings: Equatable {
             a += [try require(probeType, "the probe atom type"), try require(probeCharge, "the probe charge"), inputPath]
             return ("obprobe", a, !outputPath.isEmpty)
 
-        case .fileUtilities, .randomSelection, .duplicates, .stripSalts:
+        case .fileUtilities, .randomSelection, .duplicates, .stripSalts, .standardise:
             throw BuildError.missing("an action")
         }
     }

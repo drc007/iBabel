@@ -209,6 +209,42 @@ brew install open-babel</code></pre>
       </tbody>
     </table>
     <p>Open Babel’s <code>-r</code> keeps the largest fragment whatever the others are, so it also throws away the second component of a genuine mixture and can’t tell a counter-ion from a co-crystallised drug. iBabel removes only what is on the lists and says what it removed.</p>
+    <h3>Validate and standardise</h3>
+    <p>Checks each structure and standardises it the way the <a href="https://github.com/chembl/ChEMBL_Structure_Pipeline">ChEMBL Structure Pipeline</a> does (Bento et al., <a href="https://doi.org/10.1186/s13321-020-00456-1"><em>J Cheminform</em> 2020, 12:51</a>). The pipeline grew out of <a href="https://molvs.readthedocs.io">MolVS</a>. Both are built on RDKit; iBabel adds no toolkit. Its own code applies the same rules to the connection table, and Open Babel is used only for InChIs, kekulé bonds and SMILES.</p>
+    <ul class="features">
+      <li><strong>Validate:</strong> every record gets ChEMBL’s penalty scores:
+        <ul>
+          <li>0 is information.</li>
+          <li>2 is minor: undefined or ambiguous stereo, a wedge in a ring, several wedges on one atom.</li>
+          <li>5 is serious: a mismatch between the wedges and the InChI stereocentres, a crossed double bond in a ring, a wavy or aromatic bond, overlapping atoms.</li>
+          <li>6 is very serious: 3D coordinates, a polymer, a V3000 file, a radical other than nitric oxide or aminoxyl, an unusual valence, no atoms.</li>
+          <li>7 means the record can’t be read.</li>
+        </ul>
+        The MolVS messages ChEMBL lacks are added as information: listed salts and solvents present, overall charge, isotopes. The InChI checks (valence and stereo) can be turned off for a faster run.</li>
+      <li><strong>Rejects:</strong> records at or above the chosen penalty (6 by default) go unchanged to <code>&lt;name&gt;_rejects.sdf</code> and are left out of the main output.</li>
+      <li><strong>Standardise:</strong> in ChEMBL’s order:
+        <ul>
+          <li>Remove S-groups.</li>
+          <li>Kekulise aromatic bonds.</li>
+          <li>Remove hydrogens, except stereo hydrogens and those on unusual valences.</li>
+          <li>Break Li, Na and K bonds to N and O.</li>
+          <li>Apply ChEMBL’s 12 normalisation rules: nitro to N<sup>+</sup>(O<sup>−</sup>)=O, diazonium, quaternary N, trivalent O and S, sulfoxides to S<sup>+</sup>–O<sup>−</sup>, the imidic acid “bad amide” tautomers, lone halogens, odd N-oxides and azides.</li>
+          <li>Uncharge, as RDKit’s Uncharger does: a charge is kept only where it balances one that can’t be removed, as in betaines.</li>
+          <li>Clear the stereo of tartaric acid counter-ions.</li>
+          <li>Straighten triple bonds and allenes in 2D drawings.</li>
+        </ul>
+        Other tautomers are left as drawn, as in ChEMBL. Records with metals, or more than 7 boron atoms, are checked but not standardised.</li>
+      <li><strong>Get parent</strong> (optional): remove isotopes, then the listed solvents and salts (each only if something else is left), then uncharge again. It uses the same editable lists as <em>Strip salts and solvents</em>.</li>
+      <li><strong>Output:</strong> <code>chembl_issues</code>, <code>max_penalty</code> and <code>std_changes</code> fields, or the structure only. Coordinates and other SD fields are kept, and records with nothing to change are written exactly as read.</li>
+    </ul>
+    <p>ChEMBL 37 (2,897,819 records) takes 7–10 minutes on the test Mac (437–596 s over three runs), most of it on InChIs. The records have already been through ChEMBL’s pipeline, so they make a good test:</p>
+    <ul class="features">
+        <li><strong>Unchanged:</strong> nearly all of them.</li>
+        <li><strong>Changed:</strong> 155 records, mainly flattened tartrate stereo (92), imidic acids fixed to amides (25), removed S-groups (15) and removed hydrogens (12).</li>
+        <li><strong>Rejected:</strong> 183 records, mostly radicals (153), plus 16 with an unusual valence, 7 with overlapping atoms and 6 with 3D coordinates.</li>
+        <li><strong>Penalties:</strong> 2,113,624 records have none and 779,330 have a minor one, most often undefined stereo.</li>
+    </ul>
+    <p>Re-running gives an identical file.</p>
     <h3>File utilities</h3>
     <p>Count lines and records, show the first lines, list SD field names, and split large files into pieces. These read the file directly and are very fast:</p>
     <table>
@@ -242,6 +278,10 @@ brew install open-babel</code></pre>
     <figure>
       <img src="images/tools-strip.png" width="1150" height="820" alt="Strip salts and solvents results: a table of changed records with the fragments removed and their status, and a summary">
       <figcaption>Stripping salts and solvents from 20 test records: hydrochlorides, sodium salts, hydrates and solvates lose their counter-ions and solvents; sodium chloride and sodium acetate, made only of salts, are kept; a betaine is left neutral.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/tools-standardise.png" width="1150" height="820" alt="Validate and standardise results: a table of records with their penalties, issues and the rules applied, and a summary">
+      <figcaption>Validating and standardising 19 test records. Nitro, sulfoxide, diazonium, quaternary N and imidic acid groups are normalised and salts are uncharged. Cisplatin is checked but not standardised. A 3D record and a pentavalent carbon are sent to the rejects file.</figcaption>
     </figure>
   </div>
 </section>
@@ -322,7 +362,7 @@ brew install open-babel</code></pre>
       <li>Updated for Open Babel 3.2.1: new formats, current options, and tools rebuilt on today’s <code>obabel</code> operations.</li>
       <li>Open Babel runs in the background with progress and Cancel, so the window never freezes, and errors are reported instead of failing silently.</li>
       <li>The Ketcher editor replaces JSME, and drawn structures pass straight into searches and back. In Search it opens in a sheet only while you draw, and Browse file lists the whole file before a search.</li>
-      <li>New: fingerprint choice, similarity column, names-only search, Viewer record count and editing, ChEMBL, the UniChem and RCSB APIs, much faster file utilities, random selection within an MW and logP range, duplicate checking by InChIKey, stripping salts and solvents to the parent molecule, and 2D ligand drawings and binding-site close-ups for PDB entries.</li>
+      <li>New: fingerprint choice, similarity column, names-only search, Viewer record count and editing, ChEMBL, the UniChem and RCSB APIs, much faster file utilities, random selection within an MW and logP range, duplicate checking by InChIKey, stripping salts and solvents to the parent molecule, validating and standardising structures as the ChEMBL Structure Pipeline does, and 2D ligand drawings and binding-site close-ups for PDB entries.</li>
     </ul>
     <h3>Known Open Babel issues</h3>
     <p class="muted">These are in Open Babel 3.2.1 itself, not iBabel. iBabel works around or reports them.</p>
