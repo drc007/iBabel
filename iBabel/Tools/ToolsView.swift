@@ -832,7 +832,8 @@ struct ToolDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(kind.rawValue).font(.title2.bold())
-            Text(kind.summary).foregroundStyle(.secondary)
+            // Summaries may hold markdown links (opened in the browser).
+            Text((try? AttributedString(markdown: kind.summary)) ?? AttributedString(kind.summary)).foregroundStyle(.secondary)
             FileField(label: kind == .rmsd ? "Reference" : (kind == .align ? "Molecules" : "Input"),
                       path: $model.settings.inputPath, onChoose: model.inputChosen)
             if ToolKind.obabelOps.contains(kind) {
@@ -1202,7 +1203,7 @@ struct ToolDetail: View {
             }
         }
         .onAppear { model.refreshListCounts() }
-        Text("ChEMBL checker penalties plus MolVS messages; ChEMBL normalisation and uncharging rules. Tautomers are left as drawn; records with metals are checked, not standardised.")
+        Text("ChEMBL checker penalties plus [MolVS](https://github.com/mcs07/MolVS) messages; ChEMBL normalisation and uncharging rules. Tautomers are left as drawn; records with metals are checked, not standardised.")
             .font(.caption).foregroundStyle(.secondary)
     }
 

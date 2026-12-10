@@ -210,7 +210,7 @@ brew install open-babel</code></pre>
     </table>
     <p>Open Babel’s <code>-r</code> keeps the largest fragment whatever the others are, so it also throws away the second component of a genuine mixture and can’t tell a counter-ion from a co-crystallised drug. iBabel removes only what is on the lists and says what it removed.</p>
     <h3>Validate and standardise</h3>
-    <p>Checks each structure and standardises it the way the <a href="https://github.com/chembl/ChEMBL_Structure_Pipeline">ChEMBL Structure Pipeline</a> does (Bento et al., <a href="https://doi.org/10.1186/s13321-020-00456-1"><em>J Cheminform</em> 2020, 12:51</a>). The pipeline grew out of <a href="https://molvs.readthedocs.io">MolVS</a>. Both are built on RDKit; iBabel adds no toolkit. Its own code applies the same rules to the connection table, and Open Babel is used only for InChIs, kekulé bonds and SMILES.</p>
+    <p>Checks each structure and standardises it the way the <a href="https://github.com/chembl/ChEMBL_Structure_Pipeline">ChEMBL Structure Pipeline</a> does (Bento et al., <a href="https://doi.org/10.1186/s13321-020-00456-1"><em>J Cheminform</em> 2020, 12:51</a>). The pipeline grew out of <a href="https://github.com/mcs07/MolVS">MolVS</a>. Both are built on RDKit; iBabel adds no toolkit. Its own code applies the same rules to the connection table, and Open Babel is used only for InChIs, kekulé bonds and SMILES.</p>
     <ul class="features">
       <li><strong>Validate:</strong> every record gets ChEMBL’s penalty scores:
         <ul>

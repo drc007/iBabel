@@ -81,7 +81,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
         case .randomSelection: return "Pick a random sample of an SD or SMILES file, optionally only molecules inside a molecular-weight and logP range."
         case .duplicates: return "Find duplicate structures by InChIKey, mark them in a new duplicate field, and optionally remove them, keeping the first occurrence."
         case .stripSalts: return "Write the parent molecule of each record: remove listed salts and solvents (exact matches only, never part of a molecule) and neutralise what is left, as in the ChEMBL Structure Pipeline."
-        case .standardise: return "Check structures and standardise them as the ChEMBL Structure Pipeline (successor to MolVS) does: penalty scores for problems, normalised functional groups, uncharged, and optionally the parent molecule. Serious problems go to a separate rejects file."
+        case .standardise: return "Check structures and standardise them as the [ChEMBL Structure Pipeline](https://github.com/chembl/ChEMBL_Structure_Pipeline) (successor to [MolVS](https://github.com/mcs07/MolVS)) does: penalty scores for problems, normalised functional groups, uncharged, and optionally the parent molecule. Serious problems go to a separate rejects file."
         }
     }
 
