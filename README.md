@@ -76,3 +76,19 @@ Tools tab for the force-field and conformer operations.
 
 `mae`/`maegz` and `xtc` are listed in the 3.2 documentation but are not built into the
 conda-forge package; iBabel marks them as not available in the installed obabel.
+
+## Licence
+
+iBabel is free software: you can redistribute it and/or modify it under the terms of the
+GNU General Public License as published by the Free Software Foundation, either version 3
+of the License, or (at your option) any later version. It is distributed in the hope that
+it will be useful, but WITHOUT ANY WARRANTY; see [LICENSE](LICENSE) for details.
+
+Bundled third-party code keeps its own licence:
+- [Ketcher](https://github.com/epam/ketcher) 3.21.0 (`iBabel/Web/ketcher`): Apache License 2.0.
+- [3Dmol.js](https://github.com/3dmol/3Dmol.js) (`iBabel/Web/3Dmol-min.js`): BSD 3-Clause, see `iBabel/Web/3Dmol-LICENSE.txt`.
+- The salt and solvent lists, and the standardisation rules, come from the
+  [ChEMBL Structure Pipeline](https://github.com/chembl/ChEMBL_Structure_Pipeline) (MIT).
+
+Open Babel itself is not included: iBabel runs the `obabel` programs you have installed
+(GPL v2).

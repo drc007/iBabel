@@ -6,3 +6,4 @@ build/
 iBabel.zip
 oldversions/
 dist/
+*.profraw
