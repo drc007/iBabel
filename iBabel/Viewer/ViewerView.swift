@@ -12,11 +12,18 @@ import Combine
 
 @MainActor
 final class ViewerViewModel: TaskViewModel {
-    @Published var records: [MoleculeRecord] = []          // everything loaded
-    @Published var visibleIDs: Set<Int>?                     // nil = no filter
+    @Published var records: [MoleculeRecord] = [] { didSet { invalidateShown() } }   // everything loaded
+    @Published var visibleIDs: Set<Int>? { didSet { invalidateShown() } }             // nil = no filter
     @Published var selection = Set<MoleculeRecord.ID>()
-    @Published var sortOrder = [KeyPathComparator(\MoleculeRecord.id)]
-    @Published var nameSearch = ""
+    @Published var sort: RecordSort? { didSet { invalidateShown() } }                 // nil = file order
+    @Published var nameSearch = "" { didSet { invalidateShown() } }
+    /// The table's columns in display order (the user can drag them).
+    @Published var columns = RecordColumn.builtIn
+    /// Imported SD data: file → field → value for each record of the file ("" = none).
+    @Published private(set) var fieldData: [URL: [String: [String]]] = [:] { didSet { invalidateShown() } }
+    @Published var showFieldPicker = false
+    @Published private(set) var fieldPickerTitle = ""
+    private var fieldSummaries: [URL: [SDFieldSummary]] = [:]
     @Published var show3D = false
     @Published var style3D = "stick"
     @Published var smarts = ""
@@ -38,13 +45,35 @@ final class ViewerViewModel: TaskViewModel {
         forward = ketcher.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
+    /// Goes up whenever `shown` may have changed, so the table knows when to reload.
+    private(set) var shownVersion = 0
+    private var shownCache: [MoleculeRecord]?
+
+    private func invalidateShown() { shownCache = nil; shownVersion += 1 }
+
     /// The records shown in the table (filter + name search + sort).
     var shown: [MoleculeRecord] {
+        if let shownCache { return shownCache }
         var list = records
         if let visibleIDs { list = list.filter { visibleIDs.contains($0.id) } }
         let q = nameSearch.trimmingCharacters(in: .whitespaces)
         if !q.isEmpty { list = list.filter { $0.name.localizedCaseInsensitiveContains(q) } }
-        return list.sorted(using: sortOrder)
+        if let sort { list = sorted(list, by: sort) }
+        shownCache = list
+        return list
+    }
+
+    private func sorted(_ list: [MoleculeRecord], by sort: RecordSort) -> [MoleculeRecord] {
+        let order: SortOrder = sort.ascending ? .forward : .reverse
+        switch sort.column {
+        case .edited: return list.sorted(using: KeyPathComparator(\.editMark, order: order))
+        case .number: return list.sorted(using: KeyPathComparator(\.fileIndex, order: order))
+        case .name: return list.sorted(using: KeyPathComparator(\.name, order: order))
+        case .smiles: return list.sorted(using: KeyPathComparator(\.smiles, order: order))
+        case .file: return list.sorted(using: KeyPathComparator(\.source.lastPathComponent, order: order))
+        case .field(let name):
+            return FieldSort.order(list.map { value(name, of: $0) }, ascending: sort.ascending).map { list[$0] }
+        }
     }
 
     var countText: String {
@@ -65,7 +94,8 @@ final class ViewerViewModel: TaskViewModel {
         load(url, append: append)
     }
 
-    func load(_ url: URL, append: Bool) {
+    /// Loads a file; for an SD file with data fields, then asks which to import.
+    func load(_ url: URL, append: Bool, offerFields: Bool = true) {
         guard Alerts.requireObabel() else { return }
         perform("Loading \(url.lastPathComponent)") {
             let index = RecordIndex(url: url, format: self.inputFormat)
@@ -79,12 +109,77 @@ final class ViewerViewModel: TaskViewModel {
                 self.visibleIDs = nil
                 self.filterDescription = ""
                 self.selection = []
+                self.clearFields()
             }
             self.indexes[url] = index
             self.appendLog("Loaded \(new.count.formatted()) records from \(url.path)")
             self.status = ""
             if let first = self.shown.first { self.selection = [first.id] }
+
+            self.status = "Reading data fields…"
+            let fields = try await index.fieldSummaries()
+            self.fieldSummaries[url] = fields
+            // An added file fills the columns that are already there.
+            if !self.importedFields.isEmpty { self.fieldData[url] = try await index.fieldValues(self.importedFields) }
+            self.status = ""
+            if offerFields && !fields.isEmpty {
+                self.fieldPickerTitle = "Import data fields from \(url.lastPathComponent)"
+                self.showFieldPicker = true
+            }
         }
+    }
+
+    // MARK: Data fields
+
+    /// The data fields that are columns now, in display order.
+    var importedFields: [String] { columns.compactMap(\.fieldName) }
+
+    /// The data fields of all the loaded files.
+    var availableFields: [SDFieldSummary] {
+        var seen = Set<URL>()
+        return SDFieldSummary.merge(records.map(\.source).filter { seen.insert($0).inserted }.compactMap { fieldSummaries[$0] })
+    }
+
+    /// Records in the loaded SD files, including any removed from the list.
+    var fileRecordCount: Int { fieldSummaries.keys.reduce(0) { $0 + (indexes[$1]?.count ?? 0) } }
+
+    func value(_ field: String, of record: MoleculeRecord) -> String {
+        guard let values = fieldData[record.source]?[field], record.fileIndex <= values.count else { return "" }
+        return values[record.fileIndex - 1]
+    }
+
+    func chooseFields() {
+        fieldPickerTitle = "Data fields"
+        showFieldPicker = true
+    }
+
+    /// Makes `names` the data columns, reading any that aren't loaded yet.
+    func setFields(_ names: [String]) {
+        showFieldPicker = false
+        perform("Importing data fields") {
+            let old = Set(self.importedFields)
+            let new = names.filter { !old.contains($0) }
+            var data = self.fieldData
+            for url in self.fieldSummaries.keys {
+                guard let index = self.indexes[url] else { continue }
+                var values = (data[url] ?? [:]).filter { names.contains($0.key) }
+                values.merge(try await index.fieldValues(new)) { $1 }
+                data[url] = values
+            }
+            if let f = self.sort?.column.fieldName, !names.contains(f) { self.sort = nil }
+            self.fieldData = data
+            self.columns = RecordColumn.order(self.columns, showing: names)
+            if !new.isEmpty {
+                self.appendLog("Imported \(new.count) data field\(new.count == 1 ? "" : "s"): " + new.joined(separator: ", "))
+            }
+        }
+    }
+
+    private func clearFields() {
+        if sort?.column.fieldName != nil { sort = nil }
+        columns = RecordColumn.order(columns, showing: [])
+        fieldData = [:]
+        fieldSummaries = [:]
     }
 
     func index(for record: MoleculeRecord) -> RecordIndex {
@@ -204,6 +299,7 @@ final class ViewerViewModel: TaskViewModel {
 
     func removeAll() {
         records = []; visibleIDs = nil; selection = []; filterDescription = ""; indexes.removeAll()
+        clearFields()
         displayHTML = MoleculeHTML.message("Open a file, then select a record")
     }
 
@@ -274,11 +370,30 @@ final class ViewerViewModel: TaskViewModel {
     #if DEBUG
     /// IBABEL_VIEWER_OPEN=<file> loads a file at launch; IBABEL_VIEWER_SMARTS then filters it
     /// and IBABEL_VIEWER_REMOVE=1 removes the first shown record (for snapshot checks).
+    /// IBABEL_VIEWER_FIELDS="ask" opens the field picker; "logP|Name" imports those fields.
     func debugAutoload() async {
         let env = ProcessInfo.processInfo.environment
         guard let path = env["IBABEL_VIEWER_OPEN"], !path.isEmpty else { return }
-        load(URL(fileURLWithPath: path), append: false)
+        let fields = env["IBABEL_VIEWER_FIELDS"] ?? ""
+        let start = Date()
+        load(URL(fileURLWithPath: path), append: false, offerFields: fields == "ask")
         while isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
+        NSLog("[ViewerTest] fields: %@", availableFields.map { "\($0.name)=\($0.filled)" }.joined(separator: ", "))
+        if !fields.isEmpty && fields != "ask" {
+            setFields(fields.components(separatedBy: "|"))
+            while isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
+            NSLog("[ViewerTest] columns: %@", columns.map(\.title).joined(separator: ", "))
+        }
+        if let more = env["IBABEL_VIEWER_ADD"], !more.isEmpty {
+            // Adds a second file: its values should fill the columns already there.
+            load(URL(fileURLWithPath: more), append: true, offerFields: false)
+            while isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
+            if let last = records.last {
+                NSLog("[ViewerTest] added: %@; last record: %@", countText,
+                      importedFields.map { "\($0)=\(value($0, of: last))" }.joined(separator: ", "))
+            }
+        }
+        NSLog("[ViewerTest] seconds: %.1f", Date().timeIntervalSince(start))
         NSLog("[ViewerTest] loaded: %@", countText)
         if let s = env["IBABEL_VIEWER_SMARTS"], !s.isEmpty {
             smarts = s
@@ -425,6 +540,11 @@ struct ViewerView: View {
         }
         .padding()
         .sheet(isPresented: $model.showEditor) { editorSheet }
+        .sheet(isPresented: $model.showFieldPicker) {
+            FieldPickerView(title: model.fieldPickerTitle, fields: model.availableFields,
+                            recordCount: model.fileRecordCount, current: model.importedFields,
+                            apply: { model.setFields($0) }, cancel: { model.showFieldPicker = false })
+        }
         #if DEBUG
         .task { await model.debugAutoload() }
         #endif
@@ -461,31 +581,16 @@ struct ViewerView: View {
             HStack {
                 Text(model.countText).font(.headline).monospacedDigit()
                 Spacer()
+                Button("Data fields…") { model.chooseFields() }
+                    .disabled(model.isRunning || model.availableFields.isEmpty)
+                    .help("Choose which SD data fields are shown as columns")
                 TextField("Search names", text: $model.nameSearch).textFieldStyle(.roundedBorder).frame(width: 180)
             }
             if !model.filterDescription.isEmpty {
                 Text(model.filterDescription).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            Table(model.shown, selection: $model.selection, sortOrder: $model.sortOrder) {
-                TableColumn("✎", value: \.editMark) { r in
-                    Text(r.editMark).foregroundStyle(.orange).help(r.isEdited ? "Edited in Ketcher" : "")
-                }.width(18)
-                TableColumn("#", value: \.fileIndex) { Text("\($0.fileIndex)").monospacedDigit() }.width(min: 40, ideal: 60)
-                TableColumn("Name", value: \.name)
-                TableColumn("SMILES", value: \.smiles) { SmilesCell(smiles: $0.smiles) }.width(min: 300, ideal: 700)
-                TableColumn("File", value: \.source.lastPathComponent).width(min: 60, ideal: 120)
-            }
-            .horizontalScrollBar()
-            .onChange(of: model.selection) { _ in model.refreshDisplay() }
-            .contextMenu(forSelectionType: MoleculeRecord.ID.self) { ids in
-                Button("Edit in Ketcher") { model.edit(ids.first) }.disabled(ids.count != 1)
-                Button("Revert to original") { model.revertEdits(ids) }
-                    .disabled(!model.records.contains { ids.contains($0.id) && $0.isEdited })
-                Divider()
-                Button("Remove from list") { model.selection = ids; model.removeSelected() }.disabled(ids.isEmpty)
-            } primaryAction: { ids in
-                model.edit(ids.first)
-            }
+            RecordTable(model: model)
+                .onChange(of: model.selection) { _ in model.refreshDisplay() }
             HStack {
                 Button("Remove selected") { model.removeSelected() }.disabled(model.selection.isEmpty)
                 Button("Keep only shown") { model.keepOnlyShown() }

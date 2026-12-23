@@ -52,6 +52,10 @@
   ChEMBL 37: 7–10 min, 155 records changed, 183 rejected; re-runs are identical.
 - **Viewer:** record count updates after filter, remove and delete; native record index
   for SD/SMILES; 2D/3D; property and SMARTS filters; export; PubChem name lists; Ketcher editing, whose default action copies the drawing to the SMARTS filter (explicit H removed) rather than editing the record.
+  Opening an SD file offers its data fields as a checkbox list; the ticked ones become table
+  columns, which can be dragged into any order and sorted (numerically where the values are
+  numbers, with or without a unit). 150 k records with 10 fields: loaded, listed and 5 fields
+  imported in 3.4 s. The table is now an NSTableView.
 - **Seeker:** UniChem v1 API, CIR, new ChEMBL source, RCSB Search API v2 and Data API, in-app 3D.
   PDB entries also show their ligands in 2D and a 3D close-up of each binding site (residues
   within 4 Å, polar contacts), with a choice of ligand and copy.

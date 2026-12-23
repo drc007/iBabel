@@ -19,6 +19,8 @@
 		0521A74672188BEB2ECE70EA /* PubChem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1CD5E53306AAF1D24884FC19 /* PubChem.swift */; };
 		0DF6844B2CD20B729A60AFA6 /* ViewerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 578A21383AA86B29DB46FB6A /* ViewerView.swift */; };
 		DE35510781BD32123263B4DE /* RecordIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 669C831467E5A3B150A37903 /* RecordIndex.swift */; };
+		D4E5F60718293A4B5C6D7E11 /* RecordTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D4E5F60718293A4B5C6D11 /* RecordTable.swift */; };
+		D4E5F60718293A4B5C6D7E10 /* SDFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D4E5F60718293A4B5C6D10 /* SDFields.swift */; };
 		B6A5668ED5EFCC91E2675A25 /* ToolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F27B44419ADBC104C5DFDCF3 /* ToolTests.swift */; };
 		40A76A345B4B0590E0BE7EE8 /* ToolsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 945C7B14AF112C03C6C1FE42 /* ToolsView.swift */; };
 		B77DB58C3D09BBB0D80ADC08 /* FileUtilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34D734CD57C0AE14E0AD45B4 /* FileUtilities.swift */; };
@@ -78,6 +80,8 @@
 		1CD5E53306AAF1D24884FC19 /* PubChem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PubChem.swift; sourceTree = "<group>"; };
 		578A21383AA86B29DB46FB6A /* ViewerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewerView.swift; sourceTree = "<group>"; };
 		669C831467E5A3B150A37903 /* RecordIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordIndex.swift; sourceTree = "<group>"; };
+		C3D4E5F60718293A4B5C6D11 /* RecordTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordTable.swift; sourceTree = "<group>"; };
+		C3D4E5F60718293A4B5C6D10 /* SDFields.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SDFields.swift; sourceTree = "<group>"; };
 		F27B44419ADBC104C5DFDCF3 /* ToolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolTests.swift; sourceTree = "<group>"; };
 		945C7B14AF112C03C6C1FE42 /* ToolsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolsView.swift; sourceTree = "<group>"; };
 		34D734CD57C0AE14E0AD45B4 /* FileUtilities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileUtilities.swift; sourceTree = "<group>"; };
@@ -156,6 +160,8 @@
 			children = (
 				578A21383AA86B29DB46FB6A /* ViewerView.swift */,
 				669C831467E5A3B150A37903 /* RecordIndex.swift */,
+				C3D4E5F60718293A4B5C6D11 /* RecordTable.swift */,
+				C3D4E5F60718293A4B5C6D10 /* SDFields.swift */,
 			);
 			path = Viewer;
 			sourceTree = "<group>";
@@ -441,6 +447,8 @@
 				0521A74672188BEB2ECE70EA /* PubChem.swift in Sources */,
 				0DF6844B2CD20B729A60AFA6 /* ViewerView.swift in Sources */,
 				DE35510781BD32123263B4DE /* RecordIndex.swift in Sources */,
+				D4E5F60718293A4B5C6D7E11 /* RecordTable.swift in Sources */,
+				D4E5F60718293A4B5C6D7E10 /* SDFields.swift in Sources */,
 				40A76A345B4B0590E0BE7EE8 /* ToolsView.swift in Sources */,
 				B77DB58C3D09BBB0D80ADC08 /* FileUtilities.swift in Sources */,
 				154722BA87A7B249E947C176 /* ToolCommands.swift in Sources */,

@@ -360,6 +360,72 @@ final class RecordIndexTests: XCTestCase {
     }
 }
 
+final class SDFieldTests: XCTestCase {
+
+    private func index(_ text: String, _ encoding: String.Encoding = .utf8) async throws -> RecordIndex {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("fields-\(UUID().uuidString).sdf")
+        try text.write(to: url, atomically: true, encoding: encoding)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let index = RecordIndex(url: url)
+        _ = try await index.load(firstID: 0)
+        return index
+    }
+
+    private func record(_ name: String, _ fields: String) -> String {
+        "\(name)\n  x\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n\(fields)$$$$\n"
+    }
+
+    func testSummariesAndValues() async throws {
+        // A title that looks like a header, numbered headers, a multi-line value, a value
+        // starting with ">", a blank value, a repeated field and a field with no blank line.
+        let i = try await index(
+            record("> <title>", ">  <logP>  (1)\n1.5\n\n> <Note>\nline one\nline two\n\n")
+            + record("b", "> <Note>\n\n> <IC50>\n> 10000\n\n")
+            + record("c", "> <logP>\n-2\n> <IC50>\n7\n\n> <IC50>\n8\n\n"))
+        let s = try await i.fieldSummaries()
+        XCTAssertEqual(s, [SDFieldSummary(name: "logP", filled: 2, example: "1.5"),
+                           SDFieldSummary(name: "Note", filled: 1, example: "line one\nline two"),
+                           SDFieldSummary(name: "IC50", filled: 2, example: "> 10000")])
+        let v = try await i.fieldValues(["IC50", "logP", "absent"])
+        XCTAssertEqual(v, ["IC50": ["", "> 10000", "7"], "logP": ["1.5", "", "-2"], "absent": ["", "", ""]])
+    }
+
+    func testWindowsLineEndsAndLatin1() async throws {
+        let text = record("a", "> <Unit>\n5 \u{B5}M\nx\n\n").replacingOccurrences(of: "\n", with: "\r\n")
+        let v = try await index(text, .isoLatin1).fieldValues(["Unit"])
+        XCTAssertEqual(v, ["Unit": ["5 \u{B5}M\nx"]])
+    }
+
+    func testManyRecordsStayInOrder() async throws {
+        let n = 5003
+        let i = try await index((0..<n).map { record("m\($0)", $0 % 3 == 0 ? "" : "> <N>\n\($0)\n\n") }.joined())
+        let v = try await i.fieldValues(["N"])
+        XCTAssertEqual(v["N"], (0..<n).map { $0 % 3 == 0 ? "" : "\($0)" })
+        let s = try await i.fieldSummaries()
+        XCTAssertEqual(s, [SDFieldSummary(name: "N", filled: 3335, example: "1")])
+    }
+
+    func testSortOrder() {
+        let v = ["10", "", "9", "abc", "-1", "9", "Abd"]
+        XCTAssertEqual(FieldSort.order(v, ascending: true), [4, 2, 5, 0, 3, 6, 1])
+        XCTAssertEqual(FieldSort.order(v, ascending: false), [0, 2, 5, 4, 6, 3, 1])
+        // One unit throughout sorts by number; mixed units don't.
+        XCTAssertEqual(FieldSort.order(["1.05e+02 g/l", "4.53e-02 g/l", "", "1.2 g/l"], ascending: true), [1, 3, 0, 2])
+        XCTAssertEqual(FieldSort.order(["10 nM", "2 uM", "9 nM"], ascending: true), [1, 2, 0])
+    }
+
+    func testColumnOrder() {
+        let start = RecordColumn.order(RecordColumn.builtIn, showing: ["A", "B"])
+        XCTAssertEqual(start.map(\.title), ["✎", "#", "Name", "A", "B", "SMILES", "File"])
+        // Moved columns stay put, dropped ones go, new ones follow the last data column.
+        let moved: [RecordColumn] = [.field("B"), .edited, .number, .field("A"), .name, .smiles, .file]
+        XCTAssertEqual(RecordColumn.order(moved, showing: ["B", "C"]),
+                       [.field("B"), .field("C"), .edited, .number, .name, .smiles, .file])
+        XCTAssertEqual(RecordColumn.order(moved, showing: []), RecordColumn.builtIn)
+        for c in [RecordColumn.name, .field("Name")] { XCTAssertEqual(RecordColumn(key: c.key), c) }
+    }
+}
+
 extension Array where Element: Equatable {
     func containsSequence(_ seq: [Element]) -> Bool {
         guard !seq.isEmpty, seq.count <= count else { return seq.isEmpty }
