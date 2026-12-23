@@ -232,7 +232,7 @@ footer .text { text-align: center; }
     --shadow: none;
   }
   body { font-size: 10.5pt; line-height: 1.5; }
-  .topbar { display: none; }
+  .topbar, .screen-only { display: none; }
   header.hero { padding: 0 0 1.5rem; border-bottom: 1px solid var(--rule); margin-bottom: 1.5rem; }
   section { padding: 0 0 1.5rem; }
   section + section { break-before: page; }

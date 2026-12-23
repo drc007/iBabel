@@ -3,6 +3,11 @@
 A macOS GUI for [Open Babel](https://openbabel.org) — file conversion, searching, tools,
 a molecule viewer and online look-ups (PubChem, CIR, ChEMBL, UniChem, RCSB PDB).
 
+**New in 6.1:** SD data fields as columns in the Viewer, and SD field rename in File utilities.
+See [What's new in 6.1](docs/site/whats-new-6.1.html), [CHANGES.md](CHANGES.md) and the
+[PDF manual](docs/iBabel-6.1.pdf). Download the app from the
+[releases page](https://github.com/drc007/iBabel/releases/latest).
+
 ## Requirements
 
 - macOS 13 Ventura or later; Xcode 16+ to build (tested with Xcode 26.3).
@@ -32,7 +37,7 @@ iBabel/
   Web/       bundled Ketcher 3.21.0 standalone (Apache-2.0) and 3Dmol.js 3.0.0 (BSD-3)
   Debug/     DEBUG-only snapshot hook (IBABEL_SNAPSHOT_DIR) used for layout checks
 iBabelTests/ unit, obabel integration and live web-service tests
-docs/        benchmark-counts.md
+docs/        site/ (web guide and what's new pages), PDF manual, benchmark-counts.md
 ```
 
 The storyboard now holds only the menu, the main window and the tab bar; each tab's

@@ -371,6 +371,7 @@ final class ViewerViewModel: TaskViewModel {
     /// IBABEL_VIEWER_OPEN=<file> loads a file at launch; IBABEL_VIEWER_SMARTS then filters it
     /// and IBABEL_VIEWER_REMOVE=1 removes the first shown record (for snapshot checks).
     /// IBABEL_VIEWER_FIELDS="ask" opens the field picker; "logP|Name" imports those fields.
+    /// IBABEL_VIEWER_ORDER="field:Name|#" puts those columns first; IBABEL_VIEWER_SORT="field:logP|desc" sorts.
     func debugAutoload() async {
         let env = ProcessInfo.processInfo.environment
         guard let path = env["IBABEL_VIEWER_OPEN"], !path.isEmpty else { return }
@@ -383,6 +384,12 @@ final class ViewerViewModel: TaskViewModel {
             setFields(fields.components(separatedBy: "|"))
             while isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
             NSLog("[ViewerTest] columns: %@", columns.map(\.title).joined(separator: ", "))
+        }
+        if let order = env["IBABEL_VIEWER_ORDER"]?.components(separatedBy: "|").compactMap(RecordColumn.init(key:)) {
+            columns = order + columns.filter { !order.contains($0) }
+        }
+        if let s = env["IBABEL_VIEWER_SORT"]?.components(separatedBy: "|"), let c = RecordColumn(key: s[0]) {
+            sort = RecordSort(column: c, ascending: s.last != "desc")
         }
         if let more = env["IBABEL_VIEWER_ADD"], !more.isEmpty {
             // Adds a second file: its values should fill the columns already there.

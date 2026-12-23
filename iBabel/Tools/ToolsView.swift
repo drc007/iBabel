@@ -826,9 +826,16 @@ struct ToolsView: View {
                 if let p = on.compactMap({ Int($0) }).first { model.settings.stdRejectPenalty = p }
             }
             if [.randomSelection, .duplicates, .stripSalts, .standardise].contains(kind) { try? await Task.sleep(nanoseconds: 500_000_000) }   // field detection
-            // IBABEL_RENAME="Name=Drug name|logP=cLogP" opens the SD field rename dialog with those names filled in.
+            // IBABEL_RENAME="Name=Drug name|logP=cLogP" opens the SD field rename dialog with those names
+            // filled in; with IBABEL_RENAME_SAVE=1 it saves them without the dialog.
             if kind == .fileUtilities {
                 if ProcessInfo.processInfo.environment["IBABEL_RENAME"] != nil { model.startRename() }
+                if ProcessInfo.processInfo.environment["IBABEL_RENAME_SAVE"] == "1" {
+                    while model.isRunning { try? await Task.sleep(nanoseconds: 50_000_000) }
+                    let pairs = (ProcessInfo.processInfo.environment["IBABEL_RENAME"] ?? "").components(separatedBy: "|")
+                        .map { $0.components(separatedBy: "=") }.filter { $0.count == 2 }
+                    model.rename(Dictionary(uniqueKeysWithValues: pairs.map { ($0[0], $0[1]) }))
+                }
                 return
             }
             model.run()

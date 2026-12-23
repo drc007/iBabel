@@ -45,7 +45,7 @@
 # or
 brew install open-babel</code></pre>
     <ol class="steps">
-      <li>Copy <code>iBabel.app</code> into your Applications folder and open it.</li>
+      <li>Download iBabel from its <a href="https://github.com/drc007/iBabel/releases/latest">GitHub releases page</a>, copy <code>iBabel.app</code> into your Applications folder and open it.</li>
       <li>iBabel looks for <code>obabel</code> in the usual places (conda, Homebrew, <code>/usr/local</code>) and uses the first one it finds.</li>
       <li>To use a different copy, choose <strong>iBabel ▸ Settings…</strong> and enter the path to <code>obabel</code>. Click <strong>Choose…</strong> to pick it in Finder, or <strong>Detect</strong> to search again. To find the path, type <code>which obabel</code> in Terminal.</li>
       <li>Settings confirms the Open Babel version and lists the other Open Babel programs found next to it. The Tools tab uses them (obprop, obrms, obspectrophore and so on).</li>
@@ -288,6 +288,10 @@ brew install open-babel</code></pre>
       <img src="images/tools-rename.png" width="636" height="456" alt="The SD field rename dialog: each field's current name, a box for the new name and an example value; three fields have new names">
       <figcaption>Renaming three of the ten data fields in an SD file.</figcaption>
     </figure>
+    <figure>
+      <img src="images/tools-rename-result.png" width="1150" height="820" alt="File utilities after a rename, showing where the new file was saved and the three old and new names">
+      <figcaption>File utilities after the rename, with the new file’s location and the names that changed.</figcaption>
+    </figure>
   </div>
 </section>
 
@@ -300,7 +304,7 @@ brew install open-babel</code></pre>
       <li><strong>Record count</strong> (“Showing 73 of 559 records”) that updates after every filter or removal.</li>
       <li><strong>2D or 3D display.</strong> 2D drawings can highlight SMARTS matches and hide hydrogens. The 3D view (stick, sphere, line or cartoon) generates coordinates when a record has none.</li>
       <li><strong>Filter</strong> by SMARTS (matching or not matching), by property (for example <code>MW&lt;350 logP&lt;3</code>), or by name.</li>
-      <li><strong>SD data fields as columns.</strong> When you open an SD file that has data fields, iBabel lists them with an example value and the number of records that have one. Tick the ones to import. Drag a column's name to move it, or click it to sort (numbers sort by value). <em>Data fields…</em> changes the choice later.</li>
+      <li><strong>SD data fields as columns.</strong> When you open an SD file that has data fields, iBabel lists them with an example value and the number of records that have one. Tick the ones to import. Drag a column's name to move it, or click it to sort (numbers sort by value, blanks go last). <em>Data fields…</em> changes the choice later.</li>
       <li><strong>Edit in Ketcher.</strong> Double-click a record to open it in Ketcher. The default, <em>Copy SMILES to SMARTS</em>, turns the drawing into a filter query and leaves the record alone. <em>Apply edit to record</em> replaces the structure in the list (marked ✎); edits can be reverted, and filters and export use the edited structures.</li>
       <li><strong>Export</strong> selected or shown records to any format. SD data fields are kept, even for edited records. Your original files are never changed.</li>
       <li><strong>Names from PubChem:</strong> turn a text file of compound names into a SMILES file and open it.</li>
@@ -314,6 +318,10 @@ brew install open-babel</code></pre>
     <figure>
       <img src="images/viewer-fields.png" width="1150" height="820" alt="The Viewer table with the imported data fields Name and logP as columns">
       <figcaption>The imported fields as columns. Drag a column's name to change the order.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/viewer-sorted.png" width="1150" height="820" alt="The Viewer table with the data columns moved to the front and sorted by logP from high to low">
+      <figcaption>Data columns moved to the front and sorted by logP, highest first.</figcaption>
     </figure>
     <figure>
       <img src="images/viewer-filter.png" width="1150" height="820" alt="The Viewer tab filtered by a SMARTS pattern, showing 73 of 559 records with the match highlighted in red">
@@ -376,6 +384,7 @@ brew install open-babel</code></pre>
       <li><strong>SD field rename</strong> in File utilities saves a copy of an SD file with new field names.</li>
       <li>In Seeker, the copies of a PDB ligand are always listed in the same order.</li>
     </ul>
+    <p class="screen-only"><a href="whats-new-6.1.html">See what’s new in 6.1, with step-by-step instructions and pictures</a></p>
     <h3>New in version 6.0</h3>
     <ul class="features">
       <li>Rebuilt for current macOS (13 Ventura or later) with a modern SwiftUI interface in a resizable window.</li>

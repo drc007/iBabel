@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>What’s new in iBabel 6.1</title>
+  <meta name="description" content="iBabel 6.1 shows the data fields of SD files as columns in the Viewer, and renames SD fields.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="topbar">
+  <nav>
+    <a class="brand" href="index.html">iBabel 6</a>
+    <a href="#columns">Data columns</a>
+    <a href="#rename">SD field rename</a>
+    <a href="#seeker">Seeker</a>
+    <a href="#get">Download</a>
+    <a href="index.html">Full guide</a>
+  </nav>
+</div>
+
+<header class="hero" id="top">
+  <div class="text">
+    <h1>What’s new in iBabel 6.1</h1>
+    <p class="lede">See the data in your SD files next to the structures, and give the data fields the names you want.</p>
+    <ul class="badges">
+      <li>December 2026</li>
+      <li>macOS 13 or later</li>
+      <li>Open Babel 3.2.1</li>
+    </ul>
+  </div>
+</header>
+
+<section id="columns">
+  <div class="text">
+    <h2><span class="kicker">Viewer</span>SD data fields as columns</h2>
+    <p>SD files often carry data with each structure, such as names, measured values or calculated properties. The Viewer can now show that data in its table.</p>
+    <h3>Choose the fields</h3>
+    <ol class="steps">
+      <li>In the <strong>Viewer</strong> tab, click <strong>Open…</strong> and choose an SD file.</li>
+      <li>If the file has data fields, iBabel lists them. Each has an example value and the number of records that have one.</li>
+      <li>Tick the fields you want and click <strong>Import</strong>. In a long list, use <strong>Search fields</strong> to find one.</li>
+    </ol>
+    <p>To add or remove columns later, click <strong>Data fields…</strong> above the table. If you add a second file, the columns you already have are filled in for it too.</p>
+  </div>
+  <div class="gallery">
+    <figure class="small">
+      <img src="images/viewer-fieldpicker.png" width="596" height="456" alt="The list of data fields in an SD file, each with a checkbox, an example value and a record count; Name, logP and logS are ticked">
+      <figcaption>The data fields in a file of 789 approved drugs, with three ticked for import.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/viewer-fields.png" width="1150" height="820" alt="The Viewer table with the imported data fields Name and logP as columns after the record name">
+      <figcaption>The imported fields appear as columns after the record’s name.</figcaption>
+    </figure>
+  </div>
+  <div class="text">
+    <h3>Arrange and sort</h3>
+    <ul class="features">
+      <li><strong>Drag a column’s name</strong> left or right to move the column.</li>
+      <li><strong>Click a column’s name</strong> to sort by it, and click again to reverse the order.</li>
+      <li><strong>Numbers sort by value</strong>, including numbers with a unit such as <code>4.53e-02 g/l</code>, as long as the whole column uses the same unit. Records with no value go last.</li>
+      <li>A data field with the same name as one of iBabel’s own columns is marked, for example <em>Name (field)</em>.</li>
+    </ul>
+    <p>A file of 150,000 records with 10 data fields takes about 3.5 seconds to open and import five of them.</p>
+  </div>
+  <div class="gallery">
+    <figure>
+      <img src="images/viewer-sorted.png" width="1150" height="820" alt="The Viewer table with the drug name, logP and Solubility columns moved to the front, sorted by logP from high to low; vitamin E is selected and drawn">
+      <figcaption>The same file with the data columns moved to the front and sorted by logP, highest first.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="rename">
+  <div class="text">
+    <h2><span class="kicker">Tools ▸ File utilities</span>SD field rename</h2>
+    <p>Different sources use different names for the same data. <strong>SD field rename</strong> changes the names of an SD file’s data fields and saves the result as a new file.</p>
+    <ol class="steps">
+      <li>In the <strong>Tools</strong> tab, choose <strong>File utilities</strong>, then choose the input file.</li>
+      <li>Click <strong>SD field rename</strong>. A dialog lists every data field with an example value.</li>
+      <li>Type a new name for any field you want to change. Changed names are shown in bold.</li>
+      <li>Click <strong>Save</strong>. The new file goes in the same folder with <code>_updated</code> added to its name, so <code>ApprovedDrugs.sdf</code> becomes <code>ApprovedDrugs_updated.sdf</code>.</li>
+    </ol>
+  </div>
+  <div class="gallery">
+    <figure class="small">
+      <img src="images/tools-rename.png" width="636" height="456" alt="The SD field rename dialog: each field’s current name, a box for the new name and an example value; three fields have new names">
+      <figcaption>Renaming three of ten fields.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/tools-rename-result.png" width="1150" height="820" alt="File utilities after a rename, showing where the new file was saved, 789 records, 2,357 field names changed, and the three old and new names">
+      <figcaption>The result: where the file was saved, and which names changed.</figcaption>
+    </figure>
+  </div>
+  <div class="text">
+    <h3>Only the names change</h3>
+    <p>Structures, values and everything else in the file are copied exactly, and the original file is left alone. For example:</p>
+    <table>
+      <thead><tr><th>ApprovedDrugs.sdf</th><th>ApprovedDrugs_updated.sdf</th></tr></thead>
+      <tbody>
+        <tr><td><code>&gt; &lt;Name&gt;</code><br><code>Felypressin</code></td><td><code>&gt; &lt;Drug name&gt;</code><br><code>Felypressin</code></td></tr>
+        <tr><td><code>&gt; &lt;logP&gt;</code><br><code>-1.11</code></td><td><code>&gt; &lt;ALOGPS logP&gt;</code><br><code>-1.11</code></td></tr>
+      </tbody>
+    </table>
+    <ul class="features">
+      <li>Two fields can swap names in one go.</li>
+      <li>A name can’t be empty, contain <code>&lt;</code> or <code>&gt;</code>, or match another field’s name. The dialog says what is wrong, and <strong>Save</strong> is off until it is fixed.</li>
+      <li>If the <code>_updated</code> file already exists, iBabel asks before replacing it.</li>
+      <li>A 290 MB file of 150,000 records takes about a second.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="seeker">
+  <div class="text">
+    <h2><span class="kicker">Seeker</span>Ligand copies in a fixed order</h2>
+    <p>A PDB entry can hold several copies of the same ligand. The <strong>Copy</strong> menu now always lists them by chain, then residue number. Before, the order could change from one look-up to the next.</p>
+  </div>
+  <div class="gallery">
+    <figure>
+      <img src="images/seeker-pdb.png" width="1150" height="820" alt="Seeker PDB entry 1IEP with a 3D close-up of imatinib in its binding site, and menus for the ligand and the copy">
+      <figcaption>Imatinib in PDB entry 1IEP. The Copy menu is above the close-up of the binding site.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="get">
+  <div class="text">
+    <h2><span class="kicker">Download</span>Get iBabel 6.1</h2>
+    <p>Download <code>iBabel-6.1.zip</code> from the <a href="https://github.com/drc007/iBabel/releases/tag/v6.1">6.1 release on GitHub</a>. Unzip it and move <code>iBabel.app</code> to your Applications folder, replacing the older version. The app is signed and notarised by Apple.</p>
+    <p>iBabel needs the Open Babel command-line programs. See <a href="index.html#install">Installation and settings</a> in the full guide, or the <a href="https://github.com/drc007/iBabel/blob/main/CHANGES.md">complete list of changes</a>.</p>
+  </div>
+</section>
+
+<footer>
+  <div class="text">
+    <p>iBabel © 2020–2026 macinchem. Free software under the GNU GPL, version 3 or later.</p>
+  </div>
+</footer>
+
+</body>
+</html>
