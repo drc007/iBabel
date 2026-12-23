@@ -1,3 +1,14 @@
+# Changes in iBabel 6.1 (December 2026)
+
+- **Viewer:** opening an SD file offers its data fields as a checkbox list; the ticked ones become
+  table columns, which can be dragged into any order and sorted (numerically where the values are
+  numbers, with or without a unit). 150 k records with 10 fields: loaded, listed and 5 fields
+  imported in 3.4 s. The table is now an NSTableView.
+- **Tools, File utilities:** SD field rename. A dialog lists every data field with a new name to
+  fill in; the result is saved as `<input>_updated`, with only the field names changed (every
+  other byte is copied). 150 k records (290 MB) in about 1 s.
+- **Seeker:** the copies of a PDB ligand are always listed by chain, then residue number.
+
 # Changes in iBabel 6.0 (2026)
 
 - Minimum macOS 13; project settings updated for Xcode 26; `@main`; git repository added.
@@ -50,15 +61,8 @@
   An optional parent step removes isotopes, solvents and salts. Each rule is a graph
   operation on the connection table, so unchanged records are written byte for byte.
   ChEMBL 37: 7–10 min, 155 records changed, 183 rejected; re-runs are identical.
-  File utilities: SD field rename. A dialog lists every data field with a new name to fill in;
-  the result is saved as `<input>_updated`, with only the field names changed (every other
-  byte is copied). 150 k records (290 MB) in about 1 s.
 - **Viewer:** record count updates after filter, remove and delete; native record index
   for SD/SMILES; 2D/3D; property and SMARTS filters; export; PubChem name lists; Ketcher editing, whose default action copies the drawing to the SMARTS filter (explicit H removed) rather than editing the record.
-  Opening an SD file offers its data fields as a checkbox list; the ticked ones become table
-  columns, which can be dragged into any order and sorted (numerically where the values are
-  numbers, with or without a unit). 150 k records with 10 fields: loaded, listed and 5 fields
-  imported in 3.4 s. The table is now an NSTableView.
 - **Seeker:** UniChem v1 API, CIR, new ChEMBL source, RCSB Search API v2 and Data API, in-app 3D.
   PDB entries also show their ligands in 2D and a 3D close-up of each binding site (residues
   within 4 Å, polar contacts), with a choice of ligand and copy.
