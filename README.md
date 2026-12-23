@@ -4,7 +4,8 @@ A macOS GUI for [Open Babel](https://openbabel.org) — file conversion, searchi
 a molecule viewer and online look-ups (PubChem, CIR, ChEMBL, UniChem, RCSB PDB).
 
 **New in 6.1:** SD data fields as columns in the Viewer, and SD field rename in File utilities.
-See [What's new in 6.1](docs/site/whats-new-6.1.html), [CHANGES.md](CHANGES.md) and the
+See [What's new in 6.1](https://drc007.github.io/iBabel/site/whats-new-6.1.html), the
+[full guide](https://drc007.github.io/iBabel/), [CHANGES.md](CHANGES.md) and the
 [PDF manual](docs/iBabel-6.1.pdf). Download the app from the
 [releases page](https://github.com/drc007/iBabel/releases/latest).
 
