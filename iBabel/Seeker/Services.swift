@@ -295,11 +295,16 @@ enum RCSB {
     // MARK: Ligands (GraphQL: https://data.rcsb.org/graphql)
 
     /// One copy of a ligand in the deposited structure, in the numbering used by its files.
-    struct LigandCopy: Identifiable, Hashable {
+    struct LigandCopy: Identifiable, Hashable, Comparable {
         let chain: String
         let residue: Int
         var id: String { "\(chain)/\(residue)" }
         var label: String { "Chain \(chain), residue \(residue)" }
+
+        /// By chain (A … Z, then AA, AB …), then residue number.
+        static func < (a: LigandCopy, b: LigandCopy) -> Bool {
+            (a.chain.count, a.chain, a.residue) < (b.chain.count, b.chain, b.residue)
+        }
     }
 
     struct Ligand: Identifiable, Hashable {
@@ -381,7 +386,7 @@ enum RCSB {
                     guard let c = i.rcsb_nonpolymer_entity_instance_container_identifiers,
                           let chain = c.auth_asym_id, let residue = c.auth_seq_id.flatMap({ Int($0) }) else { return nil }
                     return LigandCopy(chain: chain, residue: residue)
-                }
+                }.sorted()                  // RCSB's order varies between requests
                 return Ligand(id: id, name: name, formula: chem?.formula ?? "", weight: chem?.formula_weight,
                               smiles: d?.SMILES_stereo ?? d?.SMILES ?? "", inchiKey: d?.InChIKey ?? "",
                               copies: copies, kind: RCSB.ligandKind(id, formula: chem?.formula ?? ""))

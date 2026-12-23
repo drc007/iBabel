@@ -92,6 +92,15 @@ final class SeekerTests: XCTestCase {
         }
     }
 
+    func testLigandCopiesAreSorted() throws {
+        let instances = [("AA", 5), ("B", 202), ("A", 1001), ("A", 201)].map {
+            #"{"rcsb_nonpolymer_entity_instance_container_identifiers":{"auth_asym_id":"\#($0.0)","auth_seq_id":"\#($0.1)"}}"#
+        }.joined(separator: ",")
+        let json = #"{"data":{"entry":{"nonpolymer_entities":[{"pdbx_entity_nonpoly":{"comp_id":"STI","name":"x"},"nonpolymer_entity_instances":[\#(instances)]}]}}}"#
+        let ligands = try JSONDecoder().decode(RCSB.LigandResponse.self, from: Data(json.utf8)).ligands
+        XCTAssertEqual(ligands.first?.copies.map(\.id), ["A/201", "A/1001", "B/202", "AA/5"])
+    }
+
     func testRCSBLigands() async throws {
         let ligands = try await RCSB.ligands("1IEP")
         XCTAssertEqual(ligands.map(\.id), ["STI", "CL"])
