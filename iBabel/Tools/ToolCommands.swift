@@ -77,7 +77,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
         case .tautomers: return "Enumerate tautomers, or just the canonical tautomer."
         case .thermo: return "Thermochemistry from quantum-chemistry output files."
         case .probe: return "Interaction energy grid for an MMFF94 probe atom around a molecule."
-        case .fileUtilities: return "Fast counts, first lines, SD field names and splitting for large files."
+        case .fileUtilities: return "Fast counts, first lines, listing and renaming SD fields, and splitting for large files."
         case .randomSelection: return "Pick a random sample of an SD or SMILES file, optionally only molecules inside a molecular-weight and logP range."
         case .duplicates: return "Find duplicate structures by InChIKey, mark them in a new duplicate field, and optionally remove them, keeping the first occurrence."
         case .stripSalts: return "Write the parent molecule of each record: remove listed salts and solvents (exact matches only, never part of a molecule) and neutralise what is left, as in the ChEMBL Structure Pipeline."

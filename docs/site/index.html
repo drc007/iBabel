@@ -246,7 +246,7 @@ brew install open-babel</code></pre>
     </ul>
     <p>Re-running gives an identical file.</p>
     <h3>File utilities</h3>
-    <p>Count lines and records, show the first lines, list SD field names, and split large files into pieces. These read the file directly and are very fast:</p>
+    <p>Count lines and records, show the first lines, list or rename SD fields, and split large files into pieces. These read the file directly and are very fast:</p>
     <table>
       <thead><tr><th>Counting an 8 GB SD file (2.9 million records)</th><th class="num">Time</th></tr></thead>
       <tbody>
@@ -257,6 +257,7 @@ brew install open-babel</code></pre>
         <tr class="win"><td>Listing SD fields: iBabel 6</td><td class="num">2.3 s</td></tr>
       </tbody>
     </table>
+    <p><strong>SD field rename</strong> lists every data field with a box for its new name. <em>Save</em> writes a new file next to the original with <code>_updated</code> added to its name (<code>drugs.sdf</code> becomes <code>drugs_updated.sdf</code>). Only the field names change: structures and values are copied exactly, and the original file is left alone. A 290 MB file of 150,000 records takes about a second.</p>
   </div>
   <div class="gallery">
     <figure>
@@ -282,6 +283,10 @@ brew install open-babel</code></pre>
     <figure>
       <img src="images/tools-standardise.png" width="1150" height="820" alt="Validate and standardise results: a table of records with their penalties, issues and the rules applied, and a summary">
       <figcaption>Validating and standardising 19 test records. Nitro, sulfoxide, diazonium, quaternary N and imidic acid groups are normalised and salts are uncharged. Cisplatin is checked but not standardised. A 3D record and a pentavalent carbon are sent to the rejects file.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/tools-rename.png" width="636" height="456" alt="The SD field rename dialog: each field's current name, a box for the new name and an example value; three fields have new names">
+      <figcaption>Renaming three of the ten data fields in an SD file.</figcaption>
     </figure>
   </div>
 </section>

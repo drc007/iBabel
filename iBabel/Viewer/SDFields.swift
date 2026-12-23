@@ -37,8 +37,10 @@ enum SDFields {
 
     /// Calls `visit(name, value)` for each data field of one SD record. A value runs to the
     /// next blank line, next field header or `$$$$`; lines of a longer value are joined by "\n".
-    /// `wanted` is asked first, so values of unwanted fields are not decoded.
+    /// `wanted` is asked first, so values of unwanted fields are not decoded. `header` gets
+    /// every field's name and the position of the name's bytes in the record.
     static func forEach(in record: Bytes, wanted: (String) -> Bool = { _ in true },
+                        header: (String, Range<Int>) -> Void = { _, _ in },
                         visit: (String, String) -> Void) {
         guard let base = record.baseAddress else { return }
         let n = record.count
@@ -62,10 +64,12 @@ enum SDFields {
             // The first four lines (title, program, comment, counts) can't be data headers.
             if lineNumber >= 4 {
                 let first: UInt8 = end > pos ? base[pos] : 0
-                if first == UInt8(ascii: ">"), let header = fieldName(Bytes(start: base + pos, count: end - pos)) {
+                if first == UInt8(ascii: ">"), let range = nameRange(Bytes(start: base + pos, count: end - pos)) {
                     finish()
-                    name = header
-                    keep = wanted(header)
+                    let field = text(Bytes(rebasing: record[(pos + range.lowerBound)..<(pos + range.upperBound)]))
+                    header(field, (pos + range.lowerBound)..<(pos + range.upperBound))
+                    name = field
+                    keep = wanted(field)
                     valueStart = min(next, n); valueEnd = valueStart
                 } else if first == UInt8(ascii: "$"), end - pos >= 4,
                           base[pos + 1] == first, base[pos + 2] == first, base[pos + 3] == first {
@@ -80,11 +84,11 @@ enum SDFields {
         finish()
     }
 
-    /// The name in a data header line such as `>  <logP>  (12)`; nil if it isn't one.
-    private static func fieldName(_ line: Bytes) -> String? {
+    /// Where the name is in a data header line such as `>  <logP>  (12)`; nil if it isn't one.
+    private static func nameRange(_ line: Bytes) -> Range<Int>? {
         guard let open = line.firstIndex(of: UInt8(ascii: "<")),
               let close = line.lastIndex(of: UInt8(ascii: ">")), close > open + 1 else { return nil }
-        return text(Bytes(rebasing: line[(open + 1)..<close]))
+        return (open + 1)..<close
     }
 
     private static func isBlank(_ line: Bytes) -> Bool { line.allSatisfy { $0 == 0x20 || $0 == 0x09 } }
@@ -100,14 +104,12 @@ enum SDFields {
         if bytes.contains(0x0D) { s = s.replacingOccurrences(of: "\r\n", with: "\n") }
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
-}
 
-extension RecordIndex {
-
-    /// The data fields present in the file, in the order they first appear.
-    func fieldSummaries() async throws -> [SDFieldSummary] {
-        guard kind == .sdf, count > 0 else { return [] }
-        let parts = try await mapRecords { bytes, ranges, stopped -> [SDFieldSummary] in
+    /// The data fields present in an SD file, in the order they first appear. Record k is
+    /// the bytes offsets[k] ..< offsets[k + 1].
+    static func summaries(_ url: URL, offsets: [Int]) async throws -> [SDFieldSummary] {
+        guard offsets.count > 1 else { return [] }
+        let parts = try await mapRecords(url, offsets: offsets) { bytes, ranges, stopped -> [SDFieldSummary] in
             var out: [SDFieldSummary] = []
             var position: [String: Int] = [:]
             for r in ranges {
@@ -131,30 +133,10 @@ extension RecordIndex {
         return SDFieldSummary.merge(parts)
     }
 
-    /// The values of `names`: one array per field, with an entry ("" = none) for every record
-    /// in file order. If a record repeats a field, its first non-blank value is used.
-    func fieldValues(_ names: [String]) async throws -> [String: [String]] {
-        guard kind == .sdf, count > 0, !names.isEmpty else { return [:] }
-        let position = Dictionary(names.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-        let parts = try await mapRecords { bytes, ranges, stopped -> [[String]] in
-            var out = [[String]](repeating: [String](repeating: "", count: ranges.count), count: names.count)
-            for (row, r) in ranges.enumerated() {
-                if stopped() { break }
-                SDFields.forEach(in: SDFields.Bytes(rebasing: bytes[r]), wanted: { position[$0] != nil }) { name, value in
-                    if let i = position[name], out[i][row].isEmpty { out[i][row] = value }
-                }
-            }
-            return out
-        }
-        var result: [String: [String]] = [:]
-        for (name, i) in position { result[name] = parts.flatMap { $0[i] } }
-        return result
-    }
-
     /// Splits the records into runs, one per thread, and returns each run's result in file order.
-    private func mapRecords<T>(_ work: @escaping (SDFields.Bytes, [Range<Int>], () -> Bool) -> T) async throws -> [T] {
+    static func mapRecords<T>(_ url: URL, offsets: [Int],
+                              _ work: @escaping (Bytes, [Range<Int>], () -> Bool) -> T) async throws -> [T] {
         let stop = StopFlag()
-        let offsets = self.offsets.map(Int.init), url = self.url
         return try await withTaskCancellationHandler {
             try await Task.detached {
                 let data = try Data(contentsOf: url, options: .alwaysMapped)
@@ -177,6 +159,35 @@ extension RecordIndex {
                 return results.compactMap { $0 }
             }.value
         } onCancel: { stop.set() }
+    }
+}
+
+extension RecordIndex {
+
+    /// The data fields present in the file, in the order they first appear.
+    func fieldSummaries() async throws -> [SDFieldSummary] {
+        guard kind == .sdf, count > 0 else { return [] }
+        return try await SDFields.summaries(url, offsets: offsets.map(Int.init))
+    }
+
+    /// The values of `names`: one array per field, with an entry ("" = none) for every record
+    /// in file order. If a record repeats a field, its first non-blank value is used.
+    func fieldValues(_ names: [String]) async throws -> [String: [String]] {
+        guard kind == .sdf, count > 0, !names.isEmpty else { return [:] }
+        let position = Dictionary(names.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let parts = try await SDFields.mapRecords(url, offsets: offsets.map(Int.init)) { bytes, ranges, stopped -> [[String]] in
+            var out = [[String]](repeating: [String](repeating: "", count: ranges.count), count: names.count)
+            for (row, r) in ranges.enumerated() {
+                if stopped() { break }
+                SDFields.forEach(in: SDFields.Bytes(rebasing: bytes[r]), wanted: { position[$0] != nil }) { name, value in
+                    if let i = position[name], out[i][row].isEmpty { out[i][row] = value }
+                }
+            }
+            return out
+        }
+        var result: [String: [String]] = [:]
+        for (name, i) in position { result[name] = parts.flatMap { $0[i] } }
+        return result
     }
 }
 

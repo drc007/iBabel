@@ -50,6 +50,9 @@
   An optional parent step removes isotopes, solvents and salts. Each rule is a graph
   operation on the connection table, so unchanged records are written byte for byte.
   ChEMBL 37: 7–10 min, 155 records changed, 183 rejected; re-runs are identical.
+  File utilities: SD field rename. A dialog lists every data field with a new name to fill in;
+  the result is saved as `<input>_updated`, with only the field names changed (every other
+  byte is copied). 150 k records (290 MB) in about 1 s.
 - **Viewer:** record count updates after filter, remove and delete; native record index
   for SD/SMILES; 2D/3D; property and SMARTS filters; export; PubChem name lists; Ketcher editing, whose default action copies the drawing to the SMARTS filter (explicit H removed) rather than editing the record.
   Opening an SD file offers its data fields as a checkbox list; the ticked ones become table

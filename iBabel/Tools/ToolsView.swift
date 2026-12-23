@@ -32,6 +32,11 @@ final class ToolsViewModel: TaskViewModel {
     @Published var duplicateRows: [DuplicateCheck.Duplicate] = []
     @Published var stripRows: [SaltStripper.Changed] = []
     @Published var standardiseRows: [Standardiser.Row] = []
+    // SD field rename
+    @Published var showRename = false
+    @Published private(set) var isRenaming = false
+    private(set) var renameInput = URL(fileURLWithPath: "/")
+    private(set) var renameFields: [SDFieldSummary] = []
     /// Entries in the user's salt and solvent lists (shown on the form).
     @Published var listCounts: [SaltStripper.ListKind: Int] = [:]
 
@@ -704,6 +709,43 @@ final class ToolsViewModel: TaskViewModel {
         }
     }
 
+    /// Reads the file's SD fields and opens the rename dialog.
+    func startRename() {
+        let path = settings.inputPath
+        guard !path.isEmpty else { status = "Choose an input file."; return }
+        let url = URL(fileURLWithPath: path)
+        guard (try? RandomSelection.isSDF(url)) == true else { status = "Choose an SD file."; return }
+        guard !isRunning else { return }
+        isRenaming = true
+        perform("Reading SD fields") {
+            defer { self.isRenaming = false }
+            let fields = try await SDFieldRename.fields(of: url)
+            guard !fields.isEmpty else { self.textOutput = ""; self.status = "No SD fields found."; return }
+            self.renameInput = url
+            self.renameFields = fields
+            self.showRename = true
+        }
+    }
+
+    /// Saves `<input>_updated` with the fields renamed.
+    func rename(_ names: [String: String]) {
+        let input = renameInput, output = SDFieldRename.outputURL(for: renameInput)
+        if FileManager.default.fileExists(atPath: output.path),
+           !Alerts.confirm("Replace \(output.lastPathComponent)?",
+                           info: "A file with this name is already in the folder.", button: "Replace") { return }
+        showRename = false
+        let order = renameFields.map(\.name).filter { names[$0] != nil }
+        isRenaming = true
+        perform("Renaming SD fields") {
+            defer { self.isRenaming = false }
+            let r = try await SDFieldRename.run(input, output: output, names: names)
+            self.textOutput = "Saved \(output.path)\n\(r.records.formatted()) records, \(r.headers.formatted()) field names changed\n\n"
+                + order.map { "\($0) → \(names[$0] ?? $0)" }.joined(separator: "\n")
+            self.appendLog("Renamed \(order.count) SD field\(order.count == 1 ? "" : "s"): \(output.path)")
+            self.status = "Saved \(output.lastPathComponent)"
+        }
+    }
+
     func splitFile() {
         let path = settings.inputPath
         guard !path.isEmpty, let n = Int(settings.splitSize), n > 0 else { status = "Choose a file and pieces size."; return }
@@ -736,6 +778,10 @@ struct ToolsView: View {
         .onChange(of: model.selected) { _ in model.clearResults(); model.resetOutput() }
         .onChange(of: model.settings.sampleSize) { _ in model.sampleSizeChanged() }
         .onChange(of: model.settings.deleteDuplicates) { _ in model.sampleSizeChanged() }
+        .sheet(isPresented: $model.showRename) {
+            SDFieldRenameView(input: model.renameInput, fields: model.renameFields,
+                              save: { model.rename($0) }, cancel: { model.showRename = false })
+        }
         .task { await model.load() }
         #if DEBUG
         .task {
@@ -780,6 +826,11 @@ struct ToolsView: View {
                 if let p = on.compactMap({ Int($0) }).first { model.settings.stdRejectPenalty = p }
             }
             if [.randomSelection, .duplicates, .stripSalts, .standardise].contains(kind) { try? await Task.sleep(nanoseconds: 500_000_000) }   // field detection
+            // IBABEL_RENAME="Name=Drug name|logP=cLogP" opens the SD field rename dialog with those names filled in.
+            if kind == .fileUtilities {
+                if ProcessInfo.processInfo.environment["IBABEL_RENAME"] != nil { model.startRename() }
+                return
+            }
             model.run()
         }
         #endif
@@ -859,7 +910,8 @@ struct ToolDetail: View {
                 RunBar(model: model, title: runTitle,
                        showsCancel: !tracked || model.sampleProgress == nil) { model.run() }
             } else {
-                HStack { Spacer(); if model.isRunning { ProgressView().controlSize(.small) }; Text(model.status).foregroundStyle(.secondary) }
+                HStack { Spacer(); if model.isRunning { ProgressView().controlSize(.small) }; Text(model.status).foregroundStyle(.secondary)
+                    if model.isRunning && model.isRenaming { Button("Cancel") { model.cancel() } } }
             }
             results
             LogView(text: model.log).frame(minHeight: 60, idealHeight: 80, maxHeight: 120)
@@ -1057,15 +1109,20 @@ struct ToolDetail: View {
             standardiseForm
 
         case .fileUtilities:
-            HStack {
+            VStack(alignment: .leading, spacing: 8) {
+              HStack {
                 Button("Count lines and records") { model.countFile() }
                 Button("List SD fields") { model.listTags() }
-                Divider().frame(height: 18)
+                Button("SD field rename") { model.startRename() }
+                    .help("Rename the data fields and save the result as a new file ending in _updated")
+              }
+              HStack {
                 LabeledField("First", text: s.headLines)
                 Button("Show lines") { model.showHead() }
                 Divider().frame(height: 18)
                 LabeledField("Molecules per file", text: s.splitSize, width: 70)
                 Button("Split file") { model.splitFile() }
+              }
             }
             .disabled(model.isRunning)
             Text("Counting and splitting read the file directly, so they are fast even for multi-gigabyte files. SD files split after each $$$$; other files split by line. Leave “Split into” empty to write the pieces next to the input.")

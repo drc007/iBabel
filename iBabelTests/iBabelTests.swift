@@ -405,6 +405,37 @@ final class SDFieldTests: XCTestCase {
         XCTAssertEqual(s, [SDFieldSummary(name: "N", filled: 3335, example: "1")])
     }
 
+    func testRename() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rename-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let input = dir.appendingPathComponent("my.set.sdf")
+        // Look-alikes that must not change: the title, a value equal to a name, a name inside another.
+        let text = record("> <A>", ">  <A>  (1)\r\nA\r\n\r\n> <AB>\n> 5\n\n")
+            + record("2", "> <B>\n1\n\n> <A>\n2\n\n") + "\n\n"
+        try text.write(to: input, atomically: true, encoding: .utf8)
+        let output = SDFieldRename.outputURL(for: input)
+        XCTAssertEqual(output.lastPathComponent, "my.set_updated.sdf")
+        try "old".write(to: output, atomically: true, encoding: .utf8)       // is replaced
+        let names = try await SDFieldRename.fields(of: input).map(\.name)
+        XCTAssertEqual(names, ["A", "AB", "B"])
+        // A and B swap names in one pass.
+        let r = try await SDFieldRename.run(input, output: output, names: ["A": "B", "B": "A"])
+        XCTAssertEqual(r, SDFieldRename.Outcome(records: 2, headers: 3))
+        XCTAssertEqual(try String(contentsOf: output, encoding: .utf8),
+                       record("> <A>", ">  <B>  (1)\r\nA\r\n\r\n> <AB>\n> 5\n\n")
+                       + record("2", "> <A>\n1\n\n> <B>\n2\n\n") + "\n\n")
+        XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), text)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).count, 2)
+    }
+
+    func testRenameProblems() {
+        XCTAssertNil(SDFieldRename.problem([("A", "B"), ("B", "A"), ("x>y", "x>y")]))
+        XCTAssertNotNil(SDFieldRename.problem([("A", "B"), ("B", "B")]))
+        XCTAssertNotNil(SDFieldRename.problem([("A", "")]))
+        XCTAssertNotNil(SDFieldRename.problem([("A", "a<b")]))
+    }
+
     func testSortOrder() {
         let v = ["10", "", "9", "abc", "-1", "9", "Abd"]
         XCTAssertEqual(FieldSort.order(v, ascending: true), [4, 2, 5, 0, 3, 6, 1])

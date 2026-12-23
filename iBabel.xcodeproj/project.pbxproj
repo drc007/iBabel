@@ -10,6 +10,7 @@
 		770E59C6D3A697B4441ECCB6 /* RandomSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B867FEE99B261DA8B074285 /* RandomSelection.swift */; };
 		90CFBF326A8DF55A811849DF /* SaltStripper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 104A7C2EDF55FD00B63EE3B7 /* SaltStripper.swift */; };
 		A1B2C3D4E5F6071829304A5B /* Standardiser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F6071829304A5B6C /* Standardiser.swift */; };
+		D4E5F60718293A4B5C6D7E12 /* SDFieldRename.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D4E5F60718293A4B5C6D12 /* SDFieldRename.swift */; };
 		E9E6F0FD0503553504E0B2E1 /* ParentLists in Resources */ = {isa = PBXBuildFile; fileRef = 0045CFC3B6D7C6EF2CC66282 /* ParentLists */; };
 		6DCA5ADABD8331749E156C7D /* DuplicateCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3FF1485722D8D46450469F1 /* DuplicateCheck.swift */; };
 		32B96B3636E09D3575928875 /* SeekerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 286F31401FADE3C34B03DAC2 /* SeekerTests.swift */; };
@@ -71,6 +72,7 @@
 		4B867FEE99B261DA8B074285 /* RandomSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RandomSelection.swift; sourceTree = "<group>"; };
 		104A7C2EDF55FD00B63EE3B7 /* SaltStripper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaltStripper.swift; sourceTree = "<group>"; };
 		B2C3D4E5F6071829304A5B6C /* Standardiser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Standardiser.swift; sourceTree = "<group>"; };
+		C3D4E5F60718293A4B5C6D12 /* SDFieldRename.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SDFieldRename.swift; sourceTree = "<group>"; };
 		0045CFC3B6D7C6EF2CC66282 /* ParentLists */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ParentLists; sourceTree = "<group>"; };
 		E3FF1485722D8D46450469F1 /* DuplicateCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuplicateCheck.swift; sourceTree = "<group>"; };
 		286F31401FADE3C34B03DAC2 /* SeekerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeekerTests.swift; sourceTree = "<group>"; };
@@ -172,6 +174,7 @@
 				4B867FEE99B261DA8B074285 /* RandomSelection.swift */,
 				104A7C2EDF55FD00B63EE3B7 /* SaltStripper.swift */,
 				B2C3D4E5F6071829304A5B6C /* Standardiser.swift */,
+				C3D4E5F60718293A4B5C6D12 /* SDFieldRename.swift */,
 				E3FF1485722D8D46450469F1 /* DuplicateCheck.swift */,
 				945C7B14AF112C03C6C1FE42 /* ToolsView.swift */,
 				34D734CD57C0AE14E0AD45B4 /* FileUtilities.swift */,
@@ -440,6 +443,7 @@
 				770E59C6D3A697B4441ECCB6 /* RandomSelection.swift in Sources */,
 				90CFBF326A8DF55A811849DF /* SaltStripper.swift in Sources */,
 				A1B2C3D4E5F6071829304A5B /* Standardiser.swift in Sources */,
+				D4E5F60718293A4B5C6D7E12 /* SDFieldRename.swift in Sources */,
 				6DCA5ADABD8331749E156C7D /* DuplicateCheck.swift in Sources */,
 				FF0B298B5362A6A404C7C49F /* SeekerView.swift in Sources */,
 				2B167A7202AA521DBEE0B87A /* Services.swift in Sources */,
