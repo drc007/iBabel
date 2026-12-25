@@ -1,4 +1,4 @@
-# Unreleased
+# Changes in iBabel 6.1.1 (December 2026)
 
 - **Windows files:** SD and SMILES files with CRLF line ends now give the same results as other
   files, written with their own line ends. Before, Duplicate check missed every duplicate and wrote a

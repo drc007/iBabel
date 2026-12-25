@@ -378,7 +378,17 @@ brew install open-babel</code></pre>
 <!-- ============================================================ -->
 <section id="new">
   <div class="text">
-    <h2><span class="kicker">Version 6.1</span>What’s new</h2>
+    <h2><span class="kicker">Version 6.1.1</span>What’s new</h2>
+    <h3>Fixed in version 6.1.1</h3>
+    <ul class="features">
+      <li><strong>Files from Windows</strong> work in every tool and in the Viewer. Before, Duplicate check missed duplicates and could write a damaged file, and Random selection and Validate and standardise found nothing to use. If you ran these tools on a Windows file with 6.1 or earlier, run them again.</li>
+      <li><strong>Accented characters and µ</strong> in older (Latin-1) files are kept in the output.</li>
+      <li>Duplicate check says when records could not be checked because they have no InChIKey.</li>
+      <li>Split file asks before it replaces existing files.</li>
+      <li>SD field names that contain “&gt;”, such as <code>IC50 (&gt;10 uM)</code>, are listed in full.</li>
+      <li>Results fit the window, and messages stay on the page they belong to.</li>
+    </ul>
+    <h3>New in version 6.1</h3>
     <ul class="features">
       <li><strong>SD data fields in the Viewer:</strong> choose which fields of an SD file to show as columns, drag them into any order and sort by them.</li>
       <li><strong>SD field rename</strong> in File utilities saves a copy of an SD file with new field names.</li>
