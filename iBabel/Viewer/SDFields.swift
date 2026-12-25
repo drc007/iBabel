@@ -95,12 +95,7 @@ enum SDFields {
 
     /// UTF-8 text, or Latin-1 for older files that aren't valid UTF-8.
     private static func text(_ bytes: Bytes) -> String {
-        var s: String
-        if bytes.contains(where: { $0 >= 0x80 }) {
-            s = String(bytes: bytes, encoding: .utf8) ?? String(bytes: bytes, encoding: .isoLatin1) ?? ""
-        } else {
-            s = String(decoding: bytes, as: UTF8.self)
-        }
+        var s = String(utf8OrLatin1: bytes)
         if bytes.contains(0x0D) { s = s.replacingOccurrences(of: "\r\n", with: "\n") }
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }

@@ -16,8 +16,8 @@ struct ProcessResult: Sendable {
     var crashed = false
 
     var succeeded: Bool { status == 0 && !crashed }
-    var output: String { String(decoding: stdout, as: UTF8.self) }
-    var errorOutput: String { String(decoding: stderr, as: UTF8.self) }
+    var output: String { String(utf8OrLatin1: stdout) }
+    var errorOutput: String { String(utf8OrLatin1: stderr) }
 }
 
 enum ProcessRunnerError: LocalizedError {

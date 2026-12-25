@@ -649,6 +649,55 @@ final class RandomSelectionTests: XCTestCase {
     }
 }
 
+/// Messages and results belong to the page they came from.
+@MainActor
+final class PageStatusTests: XCTestCase {
+    private func wait(_ m: TaskViewModel) async throws {
+        for _ in 0 ..< 500 where m.isRunning { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertFalse(m.isRunning)
+    }
+
+    func testToolsPages() async throws {
+        let m = ToolsViewModel()
+        m.selected = .fileUtilities
+        m.listTags()
+        XCTAssertEqual(m.status(for: .fileUtilities), "Choose an input file.")
+        m.perform("Renaming") { m.textOutput = "renamed"; m.status = "Saved x_updated.sdf" }
+        try await wait(m)
+        XCTAssertEqual(m.status(for: .fileUtilities), "Saved x_updated.sdf")
+        m.selected = .duplicates
+        XCTAssertEqual(m.status(for: .duplicates), "")
+        XCTAssertEqual(m.textOutput, "")
+
+        // A job still running when the page is left finishes, and shows only on its own page.
+        m.perform("Checking") { try await Task.sleep(nanoseconds: 200_000_000); m.textOutput = "result"; m.status = "3 duplicates marked" }
+        m.selected = .randomSelection
+        XCTAssertEqual(m.status(for: .randomSelection), "Duplicate check is running…")
+        try await wait(m)
+        XCTAssertEqual(m.status(for: .randomSelection), "")
+        XCTAssertFalse(m.owns(.randomSelection))
+        m.selected = .duplicates
+        XCTAssertEqual(m.status(for: .duplicates), "3 duplicates marked")
+        XCTAssertEqual(m.textOutput, "result")
+    }
+
+    func testSeekerPages() async throws {
+        let m = SeekerViewModel()
+        m.status = "Found CID 5291"
+        m.info = [InfoRow(label: "CID", value: "5291")]
+        m.service = .pdb
+        XCTAssertEqual(m.status, "")
+        XCTAssertTrue(m.info.isEmpty)
+        // A search left behind reports nothing on the new page, even when it ends later.
+        m.perform("Searching") { try await Task.sleep(nanoseconds: 100_000_000) }
+        m.service = .chembl
+        XCTAssertFalse(m.isRunning)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(m.status, "")
+        XCTAssertEqual(m.log, "")
+    }
+}
+
 final class DuplicateCheckTests: XCTestCase {
     private func tempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ibabel-dup-\(UUID().uuidString)")
@@ -789,6 +838,9 @@ final class DuplicateCheckTests: XCTestCase {
         XCTAssertEqual(full.duplicates.map(\.title), ["aspirin2"])
         XCTAssertEqual(full.duplicates.first?.key, aspirin)
         XCTAssertEqual(full.summary.noKey, 1)
+        XCTAssertEqual(full.summary.noKeyWarning, "1 of 6 records could not be checked; 1 duplicate among the rest")
+        XCTAssertEqual(DuplicateCheck.Summary(records: 2, noKey: 2).noKeyWarning, "No records could be checked for duplicates")
+        XCTAssertNil(DuplicateCheck.Summary(records: 2).noKeyWarning)
         let lines = try String(contentsOf: o.output, encoding: .utf8).split(separator: "\n")
         XCTAssertEqual(lines.count, 6)
         XCTAssertEqual(lines[0], "CC(=O)Oc1ccccc1C(=O)O aspirin \(aspirin) duplicate=first")
@@ -1406,5 +1458,191 @@ extension StandardiserTests {
         try await assertStandardises("CS(=O)=NC(=O)c1ccccc1", "CS(=O)=NC(=O)c1ccccc1")   // sulfinimide: S has an implicit H
         // More fixed positive charges than anions: the sulfonate stays.
         try await assertStandardises("C[n+]1ccccc1CC[N+](C)(C)CCS(=O)(=O)[O-]", "C[n+]1ccccc1CC[N+](C)(C)CCS(=O)(=O)[O-]")
+    }
+}
+
+/// Files from other systems: Windows line ends (CRLF) and Latin-1 text must give the same
+/// results as the plain file, written with the input's own line ends and encoding.
+final class FileVariantTests: XCTestCase {
+    private var dir: URL!
+    private var obabel: URL!
+
+    override func setUp() async throws {
+        guard let url = OpenBabel.obabelURL else { throw XCTSkip("obabel not installed") }
+        obabel = url
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("ibabel-variants-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    override func tearDown() { if let dir { try? FileManager.default.removeItem(at: dir) } }
+
+    private struct Variant { let name: String; let crlf: Bool; let latin1: Bool }
+    private let variants = [Variant(name: "crlf", crlf: true, latin1: false),
+                            Variant(name: "latin1", crlf: false, latin1: true),
+                            Variant(name: "crlf-latin1", crlf: true, latin1: true)]
+
+    private func encode(_ text: String, _ v: Variant) throws -> Data {
+        let t = v.crlf ? text.replacingOccurrences(of: "\n", with: "\r\n") : text
+        return try XCTUnwrap(t.data(using: v.latin1 ? .isoLatin1 : .utf8))
+    }
+
+    /// The first record has accents and is repeated later; the repeat itself is plain ASCII.
+    private let smiles = [("CC(=O)Oc1ccccc1C(=O)O", "Universit\u{E9} A"), ("CCN.Cl.Cl", "salt"), ("CN(=O)=O", "nitro"),
+                          ("OC(=O)c1ccccc1OC(C)=O", "repeat"), ("CC(=O)[O-].[Na+]", "\u{E9}tude"), ("c1ccccc1O", "phenol")]
+
+    private func plainSDF() async throws -> String {
+        let input = smiles.map { "\($0.0) \($0.1)\n" }.joined()
+        let r = try await ProcessRunner.run(obabel, ["-ismi", "-", "-osdf", "--gen2D"], stdin: Data(input.utf8))
+        var parts = String(decoding: r.stdout, as: UTF8.self).components(separatedBy: "$$$$\n").dropLast().map { $0 }
+        XCTAssertEqual(parts.count, smiles.count)
+        for i in parts.indices {
+            parts[i] += "> <MW>\n\(100 + i)\n\n> <IC50 (>10 uM)>\n\(i)\n\n"
+            if i != 3 { parts[i] += "> <Note>\nUniversit\u{E9} \u{B5}M\n\n" }
+        }
+        return parts.map { $0 + "$$$$\n" }.joined()
+    }
+
+    /// Runs `tool` on the plain text and on each variant and compares the output files.
+    private func compare(_ text: String, ext: String, _ tool: (URL, URL) async throws -> Void,
+                         line: UInt = #line) async throws {
+        let input = dir.appendingPathComponent("plain.\(ext)"), output = dir.appendingPathComponent("plain-out.\(ext)")
+        try Data(text.utf8).write(to: input)
+        try await tool(input, output)
+        let expected = try String(contentsOf: output, encoding: .utf8)
+        XCTAssertFalse(expected.isEmpty, line: line)
+        for v in variants {
+            let i = dir.appendingPathComponent("\(v.name).\(ext)"), o = dir.appendingPathComponent("\(v.name)-out.\(ext)")
+            try encode(text, v).write(to: i)
+            try await tool(i, o)
+            let got = try Data(contentsOf: o), want = try encode(expected, v)
+            XCTAssertTrue(got == want, "\(v.name).\(ext): \(got.count) bytes, expected \(want.count)\n"
+                          + (String(data: got, encoding: .isoLatin1) ?? "").suffix(700).debugDescription, line: line)
+        }
+    }
+
+    private var plainSmiles: String { smiles.map { "\($0.0) \($0.1)\n" }.joined() }
+
+    func testDuplicateCheck() async throws {
+        for sdf in [true, false] {
+            let text = sdf ? try await plainSDF() : plainSmiles
+            try await compare(text, ext: sdf ? "sdf" : "smi") { i, o in
+                let r = try await DuplicateCheck.run(.init(input: i, output: o, sdf: sdf, obabel: self.obabel, workers: 2), progress: { _ in })
+                XCTAssertEqual(r.summary.duplicates, 1, i.lastPathComponent)
+                XCTAssertEqual(r.summary.noKey, 0, i.lastPathComponent)
+                XCTAssertEqual(r.duplicates.first?.firstTitle, "Universit\u{E9} A", i.lastPathComponent)
+                // Checking the result again, with keys from the field, replaces the old marks.
+                guard sdf else { return }
+                let again = o.appendingPathExtension("sdf")
+                let r2 = try await DuplicateCheck.run(.init(input: o, output: again, sdf: true, keySource: .field("InChIKey"),
+                                                            existingFields: ["InChIKey", "duplicate", "duplicate_of"], workers: 2), progress: { _ in })
+                XCTAssertEqual(r2.summary.keysFromField, 6, i.lastPathComponent)
+                XCTAssertEqual(try Data(contentsOf: again), try Data(contentsOf: o), i.lastPathComponent)
+            }
+        }
+    }
+
+    func testRandomSelection() async throws {
+        for sdf in [true, false] {
+            let text = sdf ? try await plainSDF() : plainSmiles
+            try await compare(text, ext: sdf ? "sdf" : "smi") { i, o in
+                let r = try await RandomSelection.run(.init(input: i, output: o, sdf: sdf, count: 4, mwRange: .init(min: 10, max: 900),
+                                                            seed: 5, obabel: self.obabel, workers: 2), progress: { _ in })
+                XCTAssertEqual(r.selected.count, 4, i.lastPathComponent)
+            }
+        }
+        // Values from a field whose name contains ">".
+        try await compare(try await plainSDF(), ext: "sdf") { i, o in
+            let r = try await RandomSelection.run(.init(input: i, output: o, sdf: true, count: 9, mwRange: .init(min: 2, max: 4),
+                                                        mwSource: .field("IC50 (>10 uM)"), seed: 5, workers: 2), progress: { _ in })
+            XCTAssertEqual(r.selected.map(\.index), [2, 3, 4], i.lastPathComponent)
+        }
+    }
+
+    func testStripSalts() async throws {
+        let salts = try XCTUnwrap(SaltStripper.defaultListURL(.salts)), solvents = try XCTUnwrap(SaltStripper.defaultListURL(.solvents))
+        for sdf in [true, false] {
+            let text = sdf ? try await plainSDF() : plainSmiles
+            try await compare(text, ext: sdf ? "sdf" : "smi") { i, o in
+                let r = try await SaltStripper.run(.init(input: i, output: o, sdf: sdf, saltList: salts, solventList: solvents,
+                                                         obabel: self.obabel, workers: 2), progress: { _ in })
+                XCTAssertGreaterThanOrEqual(r.summary.stripped, 1, i.lastPathComponent)
+            }
+        }
+    }
+
+    func testStandardise() async throws {
+        let salts = try XCTUnwrap(SaltStripper.defaultListURL(.salts)), solvents = try XCTUnwrap(SaltStripper.defaultListURL(.solvents))
+        for sdf in [true, false] {
+            let text = sdf ? try await plainSDF() : plainSmiles
+            try await compare(text, ext: sdf ? "sdf" : "smi") { i, o in
+                let r = try await Standardiser.run(.init(input: i, output: o, rejects: Standardiser.rejectsURL(for: o), sdf: sdf,
+                                                         standardise: true, parent: true, saltList: salts, solventList: solvents,
+                                                         obabel: self.obabel, workers: 2)) { _ in }
+                XCTAssertEqual(r.summary.accepted, 6, i.lastPathComponent)
+            }
+        }
+    }
+
+    func testViewerNamesAndFilter() async throws {
+        for sdf in [true, false] {
+            let text = sdf ? try await plainSDF() : plainSmiles
+            for v in variants {
+                let url = dir.appendingPathComponent("view-\(v.name)." + (sdf ? "sdf" : "smi"))
+                try encode(text, v).write(to: url)
+                let index = RecordIndex(url: url)
+                let records = try await index.load(firstID: 0)
+                XCTAssertEqual(records.map(\.name), smiles.map(\.1), url.lastPathComponent)
+                let hits = try await index.matching(smarts: "c1ccccc1", exclude: false, filter: nil)
+                XCTAssertEqual(hits, [1, 4, 6], url.lastPathComponent)
+            }
+        }
+    }
+
+    /// Export copies records byte for byte; an edited one keeps its data fields, line ends and encoding.
+    func testViewerExport() async throws {
+        for v in variants {
+            let url = dir.appendingPathComponent("export-\(v.name).sdf")
+            let text = try await plainSDF()
+            try encode(text, v).write(to: url)
+            let index = RecordIndex(url: url)
+            var records = try await index.load(firstID: 0)
+            var out = Data()
+            for r in records { out.append(try await index.sdData(for: r)) }
+            XCTAssertEqual(out, try Data(contentsOf: url), v.name)
+            records[0].editedMolfile = "x\n  Ketcher\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n"
+            let edited = try await index.sdData(for: records[0])
+            XCTAssertEqual(edited, try encode("Universit\u{E9} A\n  Ketcher\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n"
+                                              + "> <MW>\n100\n\n> <IC50 (>10 uM)>\n0\n\n> <Note>\nUniversit\u{E9} \u{B5}M\n\n$$$$\n", v), v.name)
+        }
+    }
+
+    func testRenameKeepsEncoding() async throws {
+        try await compare(try await plainSDF(), ext: "sdf") { i, o in
+            _ = try await SDFieldRename.run(i, output: o, names: ["MW": "Masse mol\u{E9}culaire", "IC50 (>10 uM)": "IC50 \u{B5}M"])
+        }
+    }
+
+    func testRecordText() {
+        func check(_ bytes: [UInt8], _ text: String, line: UInt = #line) {
+            let r = RecordText(Data(bytes))
+            XCTAssertEqual(Array(r.text.unicodeScalars), Array(text.unicodeScalars), line: line)
+            XCTAssertEqual(Array(r.data(r.text)), bytes, line: line)          // unchanged: same bytes
+        }
+        check(Array(0...255), String(String.UnicodeScalarView((UInt8(0)...255).map { Unicode.Scalar($0) })))
+        check(Array("a\r\nb\nc\r\r\n".utf8), "a\nb\nc\r\n")                 // mixed line ends
+        check([], "")
+        check([0xEF, 0xBB, 0xBF, 0x41], "\u{FEFF}A")
+        // Text Latin-1 can't hold turns the record into UTF-8 rather than losing it.
+        XCTAssertEqual(RecordText(Data([0xE9, 0x0D, 0x0A])).data("\u{E9}\n\u{3B1}\n"), Data("\u{E9}\r\n\u{3B1}\r\n".utf8))
+        XCTAssertEqual(RecordText(Data("A\n".utf8), latin1File: true).data("A \u{D7}2\n"), Data([0x41, 0x20, 0xD7, 0x32, 0x0A]))
+        // UTF-8 text in a file with Latin-1 elsewhere stays UTF-8.
+        XCTAssertEqual(RecordText(Data("\u{E9}\n".utf8), latin1File: true).data("\u{E9}\u{D7}\n"), Data("\u{E9}\u{D7}\n".utf8))
+    }
+
+    func testListedFieldNames() async throws {
+        for v in variants {
+            let url = dir.appendingPathComponent("tags-\(v.name).sdf")
+            try encode(try await plainSDF().replacingOccurrences(of: "<Note>", with: "<Not\u{E9}>"), v).write(to: url)
+            XCTAssertEqual(try FileScanner.sdTags(url), ["IC50 (>10 uM)", "MW", "Not\u{E9}"], v.name)
+        }
     }
 }

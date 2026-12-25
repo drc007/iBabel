@@ -148,6 +148,14 @@ enum DuplicateCheck {
         var keySeconds = 0.0
         var matchSeconds = 0.0
         var writeSeconds = 0.0
+
+        /// Records without a key can't be compared, so "no duplicates" would say too much.
+        var noKeyWarning: String? {
+            guard noKey > 0 else { return nil }
+            if noKey == records { return "No records could be checked for duplicates" }
+            return "\(noKey.formatted()) of \(records.formatted()) records could not be checked; "
+                + (duplicates == 0 ? "no duplicates among the rest" : "\(duplicates.formatted()) duplicate\(duplicates == 1 ? "" : "s") among the rest")
+        }
     }
 
     struct Outcome: Sendable {
@@ -200,7 +208,7 @@ enum DuplicateCheck {
         progress(.init(phase: .selecting, fraction: 0, secondsLeft: calcEstimate + writeEstimate, total: n))
 
         // 2. Keys, in file order, in parallel batches.
-        let reader = try RandomSelection.RecordReader(url: o.input, ends: ends)
+        let reader = try RandomSelection.RecordReader(url: o.input, ends: ends, latin1File: FileScanner.isLatin1(o.input))
         let keyStart = Date()
         var keys = [Key?](repeating: nil, count: n)
         var calculated = [Bool](repeating: false, count: n)
@@ -277,7 +285,7 @@ enum DuplicateCheck {
         r.calculated = [Bool](repeating: false, count: range.count)
         var toCalculate: [(slot: Int, text: String)] = []
         for k in range {
-            let text = String(decoding: reader.record(k), as: UTF8.self)
+            let text = reader.text(k).text
             let slot = k - range.lowerBound
             if text.allSatisfy({ $0.isWhitespace }) { r.keys.append(nil); continue }
             if case .field(let name) = o.keySource, o.sdf,
@@ -311,7 +319,8 @@ enum DuplicateCheck {
             var buffer = Data()
             for k in 0 ..< keys.count {
                 if k % 2_000 == 0 { try Task.checkCancellation() }
-                var text = String(decoding: reader.record(k), as: UTF8.self)
+                let source = reader.text(k)
+                var text = source.text
                 if text.allSatisfy({ $0.isWhitespace }) { continue }
                 var title = o.sdf ? RandomSelection.sdTitle(text) : RandomSelection.smilesTitle(text)
                 if title.isEmpty && o.sdf { title = RandomSelection.firstFieldValue(text) ?? "" }
@@ -344,7 +353,7 @@ enum DuplicateCheck {
                     if mark == "yes" { values.append("duplicate_of=record_\(f + 1)") }
                     text = RandomSelection.addingToSmilesTitle(values, to: text)
                 }
-                buffer.append(Data(text.utf8))
+                buffer.append(source.data(text))
                 written += 1
                 if buffer.count > 1 << 22 { try handle.write(contentsOf: buffer); buffer.removeAll(keepingCapacity: true) }
             }
@@ -368,9 +377,8 @@ enum DuplicateCheck {
         var out: [Substring] = []
         var skipping = false
         for line in record.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" }) {
-            if line.hasPrefix(">"), let open = line.firstIndex(of: "<") {
-                let rest = line[line.index(after: open)...]
-                if let close = rest.firstIndex(of: ">") { skipping = names.contains(String(rest[..<close])) }
+            if let name = RandomSelection.fieldName(line) {
+                skipping = names.contains(String(name))
                 if skipping { continue }
             } else if line.hasPrefix("$$$$") {
                 skipping = false

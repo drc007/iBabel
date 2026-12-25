@@ -1,3 +1,24 @@
+# Unreleased
+
+- **Windows files:** SD and SMILES files with CRLF line ends now give the same results as other
+  files, written with their own line ends. Before, Duplicate check missed every duplicate and wrote a
+  corrupted file, Random selection selected nothing, Validate and standardise rejected every record,
+  Strip salts mixed line ends, the Viewer's filter stopped after the first record of a SMILES file
+  and its export added stray blank lines. (Swift treats CRLF as one character, not equal to a
+  newline; records are now read and written through `RecordText`.)
+- **Accented characters and µ:** Latin-1 files keep their encoding in the output of those tools, SD
+  field rename and Viewer export, and display correctly in the Viewer and results. Unchanged records are copied byte for byte.
+- **Duplicate check** warns when records have no InChIKey and so could not be checked, instead of
+  reporting “No duplicates found”.
+- **Split file** asks before replacing existing files, and blank lines at the end of a file no longer
+  make an extra piece.
+- **SD field names containing “>”**, such as `IC50 (>10 uM)`, are listed in full and can be used in
+  Random selection and Duplicate check.
+- **Seeker and Tools:** results no longer push the top of the page out of the window; tables and
+  logs shrink to fit.
+- **Seeker and Tools:** messages and results stay with the page they came from. Changing the Seeker
+  source stops a search still running for the last one; a tool left running carries on.
+
 # Changes in iBabel 6.1 (December 2026)
 
 - **Viewer:** opening an SD file offers its data fields as a checkbox list; the ticked ones become

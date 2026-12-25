@@ -607,7 +607,7 @@ enum SaltStripper {
         progress(.init(phase: .selecting, fraction: 0, secondsLeft: Double(n) / assumedRate, total: n))
 
         // Process in parallel batches, writing them in file order as they complete.
-        let reader = try RandomSelection.RecordReader(url: o.input, ends: ends)
+        let reader = try RandomSelection.RecordReader(url: o.input, ends: ends, latin1File: FileScanner.isLatin1(o.input))
         let temp = o.output.deletingLastPathComponent()
             .appendingPathComponent(".\(o.output.lastPathComponent).\(UUID().uuidString.prefix(8)).partial")
         FileManager.default.createFile(atPath: temp.path, contents: nil)
@@ -661,6 +661,7 @@ enum SaltStripper {
 
     /// One record on its way through a batch.
     private struct Work {
+        let source: RecordText
         var text: String
         var title: String
         var mol: Molfile?
@@ -693,8 +694,8 @@ enum SaltStripper {
         var candidates: [(slot: Int, text: String)] = []
         var candidateOwner: [(record: Int, fragment: Int)] = []
         for k in range {
-            let text = String(decoding: reader.record(k), as: UTF8.self)
-            var w = Work(text: text, title: "")
+            let source = reader.text(k), text = source.text
+            var w = Work(source: source, text: text, title: "")
             if text.allSatisfy({ $0.isWhitespace }) { w.processed = false; work.append(w); continue }
             if o.sdf {
                 w.title = RandomSelection.sdTitle(text)
@@ -881,7 +882,7 @@ enum SaltStripper {
                     text = RandomSelection.addingToSmilesTitle(values, to: text)
                 }
             }
-            buffer.append(Data(text.utf8))
+            buffer.append(w.source.data(text))
         }
         r.output = buffer
         return r

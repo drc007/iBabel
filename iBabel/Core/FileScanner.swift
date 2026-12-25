@@ -249,10 +249,11 @@ enum FileScanner {
         var i = 1
         while i < length && line[i] != UInt8(ascii: "<") { i += 1 }
         let open = i + 1
-        var j = open
-        while j < length && line[j] != UInt8(ascii: ">") { j += 1 }
-        guard i < length, j < length, j > open else { return }
-        let name = String(decoding: UnsafeBufferPointer(start: line + open, count: j - open), as: UTF8.self)
+        // The last ">" ends the name, which may contain others: "> <IC50 (>10 uM)>".
+        var j = length - 1
+        while j > open && line[j] != UInt8(ascii: ">") { j -= 1 }
+        guard i < length, j > open else { return }
+        let name = String(utf8OrLatin1: UnsafeBufferPointer(start: line + open, count: j - open))
         tags.insert(name)
     }
 }

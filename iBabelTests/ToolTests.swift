@@ -159,15 +159,33 @@ final class ToolTests: XCTestCase {
             .write(to: sdf, atomically: true, encoding: .utf8)
         let outDir = Self.dir.appendingPathComponent("pieces", isDirectory: true)
         try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-        let files = try FileUtilities.split(sdf, recordsPerFile: 10, outputFolder: outDir)
+        let files = try FileUtilities.split(FileUtilities.splitPlan(sdf, recordsPerFile: 10, outputFolder: outDir))
         XCTAssertEqual(files.count, 3)
         XCTAssertEqual(try files.map { try FileScanner.count($0).records }, [10, 10, 5])
         XCTAssertEqual(try FileUtilities.head(sdf, lines: 3), "m\n\n\n")
 
         let smi = Self.dir.appendingPathComponent("split.smi")
         try (1...7).map { "C\($0)" }.joined(separator: "\n").write(to: smi, atomically: true, encoding: .utf8)
-        let smiFiles = try FileUtilities.split(smi, recordsPerFile: 3, outputFolder: outDir)
+        let smiFiles = try FileUtilities.split(FileUtilities.splitPlan(smi, recordsPerFile: 3, outputFolder: outDir))
         XCTAssertEqual(smiFiles.count, 3)
         XCTAssertEqual(try String(contentsOf: smiFiles[2]), "C7")
+
+        // A second split of the same file finds the first one's pieces and leaves them alone.
+        let again = try FileUtilities.splitPlan(smi, recordsPerFile: 4, outputFolder: outDir)
+        XCTAssertEqual(again.existing, Array(smiFiles[0...1]))
+        XCTAssertThrowsError(try FileUtilities.split(again))
+        XCTAssertEqual(try String(contentsOf: smiFiles[0]), "C1\nC2\nC3\n")
+        try FileUtilities.split(again, replacing: true)
+        XCTAssertEqual(try String(contentsOf: smiFiles[0]), "C1\nC2\nC3\nC4\n")
+        XCTAssertEqual(try String(contentsOf: smiFiles[1]), "C5\nC6\nC7")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: outDir.path).count, 6)
+
+        // Joined, the pieces are the file: Windows line ends, and blank lines after the last record.
+        let windows = Self.dir.appendingPathComponent("windows.sdf")
+        try (String(repeating: "m\r\n\r\n\r\n  0  0  0  0  0  0  0  0  0  0999 V2000\r\nM  END\r\n$$$$\r\n", count: 4) + "\r\n")
+            .write(to: windows, atomically: true, encoding: .utf8)
+        let halves = try FileUtilities.split(FileUtilities.splitPlan(windows, recordsPerFile: 2, outputFolder: outDir))
+        XCTAssertEqual(halves.count, 2)
+        XCTAssertEqual(try halves.map { try Data(contentsOf: $0) }.reduce(Data(), +), try Data(contentsOf: windows))
     }
 }

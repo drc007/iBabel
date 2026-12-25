@@ -312,24 +312,15 @@ final class ViewerViewModel: TaskViewModel {
         perform("Exporting \(list.count) records") {
             let format = out.pathExtension.isEmpty ? "sdf" : out.pathExtension.lowercased()
             // Collect the records as SD text (natively where possible), then convert once.
-            var sd = ""
+            var sd = Data()
             for r in list {
-                let idx = self.index(for: r)
-                if let mol = r.editedMolfile {
-                    let original = idx.kind == .sdf ? try idx.rawRecord(r.fileIndex) : nil
-                    sd += MolfileEdit.sdRecord(edited: mol, original: original, name: r.name)
-                } else if idx.kind == .sdf, let raw = try idx.rawRecord(r.fileIndex) {
-                    sd += raw.hasSuffix("\n") ? raw : raw + "\n"
-                } else {
-                    let (args, stdin) = try idx.obabelInput(r.fileIndex)
-                    sd += try await OpenBabel.runChecked(args + ["-osdf"], stdin: stdin).output
-                }
+                sd.append(try await self.index(for: r).sdData(for: r))
                 try Task.checkCancellation()
             }
             if format == "sdf" || format == "sd" {
-                try sd.write(to: out, atomically: true, encoding: .utf8)
+                try sd.write(to: out, options: .atomic)
             } else {
-                try await self.runLogged(["-isdf", "-", "-o" + format, "-O", out.path], stdin: Data(sd.utf8))
+                try await self.runLogged(["-isdf", "-", "-o" + format, "-O", out.path], stdin: sd)
             }
             self.status = "Exported \(list.count) records"
             self.appendLog("Exported \(list.count) records to \(out.path)")
@@ -343,7 +334,7 @@ final class ViewerViewModel: TaskViewModel {
     func fetchPubChemList() {
         guard let url = FilePanels.chooseFile(title: "Choose a text file of compound names") else { return }
         perform("Looking up names on PubChem") {
-            let names = try String(contentsOf: url, encoding: .utf8)
+            let names = try String(utf8OrLatin1: Data(contentsOf: url))
                 .split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
             var lines: [String] = []

@@ -375,7 +375,10 @@ enum RandomSelection {
     final class RecordReader: @unchecked Sendable {
         let fd: Int32
         let ends: [Int]
-        init(url: URL, ends: [Int]) throws {
+        private let latin1File: Bool
+        /// `latin1File`: see `RecordText`; needed when the text added to records may not be ASCII.
+        init(url: URL, ends: [Int], latin1File: Bool = false) throws {
+            self.latin1File = latin1File
             fd = open(url.path, O_RDONLY)
             guard fd >= 0 else { throw FileScanner.ScanError.cannotOpen(url.path) }
             self.ends = ends
@@ -390,6 +393,8 @@ enum RandomSelection {
             if got < length { data.count = max(0, got) }
             return data
         }
+
+        func text(_ k: Int) -> RecordText { RecordText(record(k), latin1File: latin1File) }
     }
 
     enum Status: Sendable { case pass, outsideMW, outsideLogP, missing, unreadable, empty }
@@ -409,7 +414,7 @@ enum RandomSelection {
         var toCalculate: [(slot: Int, text: String)] = []
 
         for k in indices {
-            let text = String(decoding: reader.record(k), as: UTF8.self)
+            let text = reader.text(k).text
             var r = RecordResult(index: k, status: .pass)
             if text.allSatisfy({ $0.isWhitespace }) { r.status = .empty; results.append(r); continue }
             r.title = o.sdf ? sdTitle(text) : smilesTitle(text)
@@ -489,10 +494,9 @@ enum RandomSelection {
             var buffer = Data()
             for (n, s) in selected.enumerated() {
                 if n % 500 == 0 { try Task.checkCancellation() }
-                var text = String(decoding: reader.record(s.index), as: UTF8.self)
+                let source = reader.text(s.index)
                 let added = o.calculated.compactMap { p in s.calculated[p].map { (o.outputField(p), $0) } }
-                text = o.sdf ? addingFields(added, to: text) : addingToSmilesTitle(added.map(\.1), to: text)
-                buffer.append(Data(text.utf8))
+                buffer.append(source.data(o.sdf ? addingFields(added, to: source.text) : addingToSmilesTitle(added.map(\.1), to: source.text)))
                 if buffer.count > 1 << 20 { try handle.write(contentsOf: buffer); buffer.removeAll(keepingCapacity: true) }
             }
             try handle.write(contentsOf: buffer)
@@ -509,7 +513,7 @@ enum RandomSelection {
         }
     }
 
-    // MARK: Text helpers (internal for tests)
+    // MARK: Text helpers (internal for tests), for text with "\n" line ends as `RecordText` gives
 
     /// The first line of an SD record.
     static func sdTitle(_ record: String) -> String {
@@ -523,13 +527,18 @@ enum RandomSelection {
         return t[gap...].trimmingCharacters(in: .whitespaces)
     }
 
+    /// The name in a data header line such as `> <logP>  (12)`; nil if it isn't one. The last
+    /// ">" ends the name, which may contain others.
+    static func fieldName(_ line: Substring) -> Substring? {
+        guard line.hasPrefix(">"), let open = line.firstIndex(of: "<"), let close = line.lastIndex(of: ">"), close > open else { return nil }
+        return line[line.index(after: open) ..< close]
+    }
+
     /// The value of SD field `field` (first line of its data), or nil.
     static func sdValue(_ record: String, field: String) -> String? {
         var lines = record.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" }).makeIterator()
         while let line = lines.next() {
-            guard line.hasPrefix(">"), let open = line.firstIndex(of: "<") else { continue }
-            let rest = line[line.index(after: open)...]
-            guard let close = rest.firstIndex(of: ">"), rest[..<close] == field[...] else { continue }
+            guard let name = fieldName(line), name == field[...] else { continue }
             return lines.next().map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         }
         return nil

@@ -14,14 +14,19 @@ struct DistanceRow: Identifiable { let id: Int; let title: String; let distance:
 
 @MainActor
 final class ToolsViewModel: TaskViewModel {
-    @Published var selected: ToolKind? = .gen3D
+    @Published var selected: ToolKind? = .gen3D {
+        didSet { if selected != oldValue { toolChanged() } }
+    }
+    /// The tool that the status, progress and results belong to; other tools' pages don't show them.
+    @Published private(set) var owner: ToolKind?
     @Published var settings = ToolSettings()
     @Published var forcefields: [String] = ["MMFF94", "MMFF94s", "UFF", "GAFF", "Ghemical"]
     @Published var textOutput = ""
     @Published var propertyRows: [PropertyRow] = []
     @Published var energyRows: [EnergyRow] = []
     @Published var distanceRows: [DistanceRow] = []
-    @Published var previewHTML = MoleculeHTML.message("Run a tool to preview its output in 3D")
+    static let noPreview = MoleculeHTML.message("Run a tool to preview its output in 3D")
+    @Published var previewHTML = ToolsViewModel.noPreview
 
     // Random selection
     @Published var sampleRows: [RandomSelection.Selected] = []
@@ -133,7 +138,38 @@ final class ToolsViewModel: TaskViewModel {
         }
     }
 
+    /// Leaving a page clears it, unless its tool is still running or finished on another page.
+    private func toolChanged() {
+        resetOutput()
+        guard !isRunning, owner != selected else { return }
+        clearResults()
+        status = ""
+        owner = nil
+    }
+
+    func owns(_ kind: ToolKind) -> Bool { owner == nil || owner == kind }
+
+    /// The status line for a tool's page.
+    func status(for kind: ToolKind) -> String {
+        if owns(kind) { return status }
+        return isRunning ? "\(owner?.rawValue ?? "Another tool") is running…" : ""
+    }
+
+    override func perform(_ label: String, _ work: @escaping () async throws -> Void) {
+        guard !isRunning else { return }
+        owner = selected
+        super.perform(label, work)
+    }
+
+    /// Shows a message on the current page.
+    private func note(_ message: String) {
+        guard !isRunning else { appendLog(message); return }
+        if owner != selected { clearResults(); owner = selected }
+        status = message
+    }
+
     func clearResults() {
+        previewHTML = Self.noPreview
         textOutput = ""; propertyRows = []; energyRows = []; distanceRows = []
         sampleRows = []; sampleProgress = nil; sampleSecondsLeft = nil; duplicateRows = []; stripRows = []; standardiseRows = []
     }
@@ -146,7 +182,7 @@ final class ToolsViewModel: TaskViewModel {
         guard let kind = selected, Alerts.requireObabel() else { return }
         let s = settings
         let cmd: (tool: String, args: [String], stdoutToFile: Bool)
-        do { cmd = try s.command(for: kind) } catch { status = error.localizedDescription; return }
+        do { cmd = try s.command(for: kind) } catch { note(error.localizedDescription); return }
         if cmd.tool != "obabel", OpenBabel.toolURL(cmd.tool) == nil {
             Alerts.show("\(cmd.tool) was not found", info: "It should be in the same folder as obabel. Some Open Babel packages leave it out.")
             return
@@ -163,7 +199,7 @@ final class ToolsViewModel: TaskViewModel {
                                + "Choose Random, Weighted, Systematic or Fast systematic instead (they use a force field).")
                 throw ProcessRunnerError.crashed(command: "obabel --conformer", signal: 6)
             }
-            let text = outURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? result.output
+            let text = outURL.flatMap { try? Data(contentsOf: $0) }.map { String(utf8OrLatin1: $0) } ?? result.output
             switch kind {
             case .properties:
                 self.propertyRows = ToolOutput.parseProperties(text).enumerated().map { PropertyRow(id: $0, values: $1) }
@@ -200,7 +236,7 @@ final class ToolsViewModel: TaskViewModel {
     func spectrophoreSearch() {
         let s = settings
         guard !s.spectrophoreQueryPath.isEmpty, !s.inputPath.isEmpty else {
-            status = "Choose the dataset (input) and a query molecule file."; return
+            note("Choose the dataset (input) and a query molecule file."); return
         }
         clearResults()
         perform("Comparing spectrophores") {
@@ -210,7 +246,7 @@ final class ToolsViewModel: TaskViewModel {
             }
             let datasetText: String
             if !s.outputPath.isEmpty, FileManager.default.fileExists(atPath: s.outputPath) {
-                datasetText = try String(contentsOfFile: s.outputPath, encoding: .utf8)
+                datasetText = try String(utf8OrLatin1: Data(contentsOf: URL(fileURLWithPath: s.outputPath)))
                 self.appendLog("Using spectrophores saved in \(s.outputPath)")
             } else {
                 datasetText = try await self.runLogged(s.spectrophoreArgs(input: s.inputPath), tool: "obspectrophore").output
@@ -286,7 +322,7 @@ final class ToolsViewModel: TaskViewModel {
                 keepFileOrder: s.keepFileOrder, existingFields: sampleFields,
                 obabel: OpenBabel.obabelURL)
         } catch {
-            status = error.localizedDescription; return
+            note(error.localizedDescription); return
         }
         if !options.calculated.isEmpty && !Alerts.requireObabel() { return }
 
@@ -348,7 +384,7 @@ final class ToolsViewModel: TaskViewModel {
                 keySource: sdf ? s.dupKeySource : .calculate, match: s.dupMatch,
                 deleteDuplicates: s.deleteDuplicates, existingFields: sampleFields, obabel: OpenBabel.obabelURL)
         } catch {
-            status = error.localizedDescription; return
+            note(error.localizedDescription); return
         }
         if options.keySource == .calculate && !Alerts.requireObabel() { return }
 
@@ -372,8 +408,9 @@ final class ToolsViewModel: TaskViewModel {
                 #endif
                 self.textOutput = self.duplicateSummary(outcome.summary, options: options)
                 let d = outcome.summary.duplicates
-                self.status = d == 0 ? "No duplicates found"
-                    : "\(d.formatted()) duplicate\(d == 1 ? "" : "s") " + (options.deleteDuplicates ? "removed" : "marked")
+                self.status = outcome.summary.noKeyWarning ?? (d == 0 ? "No duplicates found"
+                    : "\(d.formatted()) duplicate\(d == 1 ? "" : "s") " + (options.deleteDuplicates ? "removed" : "marked"))
+                if let warning = outcome.summary.noKeyWarning { self.appendLog("Warning: " + warning) }
             } catch is CancellationError {
                 let checked = self.sampleProgress?.examined ?? 0
                 self.sampleProgress = nil
@@ -399,7 +436,7 @@ final class ToolsViewModel: TaskViewModel {
 
     func editList(_ kind: SaltStripper.ListKind) {
         do { NSWorkspace.shared.open(try SaltStripper.userListURL(kind)) }
-        catch { status = error.localizedDescription }
+        catch { note(error.localizedDescription) }
     }
 
     func showListsInFinder() {
@@ -414,8 +451,8 @@ final class ToolsViewModel: TaskViewModel {
         do {
             for kind in SaltStripper.ListKind.allCases { try SaltStripper.restoreDefault(kind) }
             refreshListCounts()
-            status = "Default lists restored"
-        } catch { status = error.localizedDescription }
+            note("Default lists restored")
+        } catch { note(error.localizedDescription) }
     }
 
     func stripSaltsAndSolvents() {
@@ -439,7 +476,7 @@ final class ToolsViewModel: TaskViewModel {
                 solventList: s.stripSolvents ? try SaltStripper.userListURL(.solvents) : nil,
                 existingFields: sampleFields, obabel: OpenBabel.obabelURL)
         } catch {
-            status = error.localizedDescription; return
+            note(error.localizedDescription); return
         }
         guard Alerts.requireObabel() else { return }
         refreshListCounts()
@@ -496,7 +533,7 @@ final class ToolsViewModel: TaskViewModel {
                 saltList: try SaltStripper.userListURL(.salts), solventList: try SaltStripper.userListURL(.solvents),
                 existingFields: sampleFields, obabel: OpenBabel.obabelURL)
         } catch {
-            status = error.localizedDescription; return
+            note(error.localizedDescription); return
         }
         guard Alerts.requireObabel() else { return }
         refreshListCounts()
@@ -620,7 +657,7 @@ final class ToolsViewModel: TaskViewModel {
             "Duplicated structures: \(s.groups.formatted())  (marked first)",
             "Duplicate records:   \(s.duplicates.formatted())  (marked yes" + (o.deleteDuplicates ? ", removed)" : ")"),
         ]
-        if s.noKey > 0 { lines.append("No InChIKey (unreadable or empty): \(s.noKey.formatted())  (marked no key)") }
+        if let warning = s.noKeyWarning { lines.insert("⚠ \(warning). Records without an InChIKey (unreadable or empty) are marked “no key”.", at: 0) }
         lines.append("Written in \(secs(s.writeSeconds)). Every record has a <duplicate> field (no, first, yes); repeats also have <duplicate_of>.")
         if s.duplicates > DuplicateCheck.rowLimit { lines.append("The table shows the first \(DuplicateCheck.rowLimit.formatted()) duplicates.") }
         return lines.joined(separator: "\n")
@@ -679,7 +716,7 @@ final class ToolsViewModel: TaskViewModel {
 
     func countFile() {
         let path = settings.inputPath
-        guard !path.isEmpty else { status = "Choose an input file."; return }
+        guard !path.isEmpty else { note("Choose an input file."); return }
         let url = URL(fileURLWithPath: path)
         perform("Counting") {
             let start = Date()
@@ -692,7 +729,7 @@ final class ToolsViewModel: TaskViewModel {
 
     func showHead() {
         let path = settings.inputPath
-        guard !path.isEmpty, let n = Int(settings.headLines), n > 0 else { status = "Choose a file and number of lines."; return }
+        guard !path.isEmpty, let n = Int(settings.headLines), n > 0 else { note("Choose a file and number of lines."); return }
         perform("Reading") {
             self.textOutput = try await Task.detached { try FileUtilities.head(URL(fileURLWithPath: path), lines: n) }.value
             self.status = "First \(n) lines"
@@ -701,7 +738,7 @@ final class ToolsViewModel: TaskViewModel {
 
     func listTags() {
         let path = settings.inputPath
-        guard !path.isEmpty else { status = "Choose an input file."; return }
+        guard !path.isEmpty else { note("Choose an input file."); return }
         perform("Reading SD fields") {
             let tags = try await Task.detached { try FileScanner.sdTags(URL(fileURLWithPath: path)) }.value
             self.textOutput = tags.isEmpty ? "No SD fields found." : tags.joined(separator: "\n")
@@ -712,9 +749,9 @@ final class ToolsViewModel: TaskViewModel {
     /// Reads the file's SD fields and opens the rename dialog.
     func startRename() {
         let path = settings.inputPath
-        guard !path.isEmpty else { status = "Choose an input file."; return }
+        guard !path.isEmpty else { note("Choose an input file."); return }
         let url = URL(fileURLWithPath: path)
-        guard (try? RandomSelection.isSDF(url)) == true else { status = "Choose an SD file."; return }
+        guard (try? RandomSelection.isSDF(url)) == true else { note("Choose an SD file."); return }
         guard !isRunning else { return }
         isRenaming = true
         perform("Reading SD fields") {
@@ -748,13 +785,22 @@ final class ToolsViewModel: TaskViewModel {
 
     func splitFile() {
         let path = settings.inputPath
-        guard !path.isEmpty, let n = Int(settings.splitSize), n > 0 else { status = "Choose a file and pieces size."; return }
+        guard !path.isEmpty, let n = Int(settings.splitSize), n > 0 else { note("Choose a file and pieces size."); return }
         let folder = settings.outputPath.isEmpty ? nil : URL(fileURLWithPath: settings.outputPath, isDirectory: true)
         perform("Splitting") {
-            let files = try await Task.detached {
-                try FileUtilities.split(URL(fileURLWithPath: path), recordsPerFile: n, outputFolder: folder)
+            let plan = try await Task.detached {
+                try FileUtilities.splitPlan(URL(fileURLWithPath: path), recordsPerFile: n, outputFolder: folder)
             }.value
-            self.textOutput = "Wrote \(files.count) files:\n" + files.map(\.path).joined(separator: "\n")
+            let existing = plan.existing.map(\.lastPathComponent)
+            if !existing.isEmpty {
+                let names = existing.count > 5 ? existing.prefix(3) + ["…", existing.last!] : existing[...]
+                guard Alerts.confirm(existing.count == 1 ? "Replace \(existing[0])?" : "Replace \(existing.count.formatted()) files?",
+                                     info: "Splitting makes \(plan.pieces.count.formatted()) file\(plan.pieces.count == 1 ? "" : "s"). "
+                                         + "Already in the folder: \(names.joined(separator: ", ")).",
+                                     button: "Replace") else { throw CancellationError() }
+            }
+            let files = try await Task.detached { try FileUtilities.split(plan, replacing: !existing.isEmpty) }.value
+            self.textOutput = files.isEmpty ? "The file contains no records." : "Wrote \(files.count) files:\n" + files.map(\.path).joined(separator: "\n")
             self.status = "\(files.count) files written"
         }
     }
@@ -775,7 +821,6 @@ struct ToolsView: View {
                 Text("Choose a tool").foregroundStyle(.secondary)
             }
         }
-        .onChange(of: model.selected) { _ in model.clearResults(); model.resetOutput() }
         .onChange(of: model.settings.sampleSize) { _ in model.sampleSizeChanged() }
         .onChange(of: model.settings.deleteDuplicates) { _ in model.sampleSizeChanged() }
         .sheet(isPresented: $model.showRename) {
@@ -906,7 +951,7 @@ struct ToolDetail: View {
             Divider()
             form
             let tracked = kind == .randomSelection || kind == .duplicates || kind == .stripSalts || kind == .standardise
-            if tracked, model.isRunning, let p = model.sampleProgress {
+            if tracked, model.isRunning, model.owns(kind), let p = model.sampleProgress {
                 SelectionProgressRow(progress: p, secondsLeft: model.sampleSecondsLeft, estimatedAt: model.sampleEstimateTime,
                                      total: Int(model.settings.sampleSize) ?? 0, duplicates: kind == .duplicates,
                                      strip: kind == .stripSalts || kind == .standardise) {
@@ -915,15 +960,16 @@ struct ToolDetail: View {
             }
             if kind != .fileUtilities {
                 RunBar(model: model, title: runTitle,
-                       showsCancel: !tracked || model.sampleProgress == nil) { model.run() }
+                       showsCancel: !tracked || model.sampleProgress == nil || !model.owns(kind), status: model.status(for: kind)) { model.run() }
             } else {
-                HStack { Spacer(); if model.isRunning { ProgressView().controlSize(.small) }; Text(model.status).foregroundStyle(.secondary)
+                HStack { Spacer(); if model.isRunning { ProgressView().controlSize(.small) }; Text(model.status(for: kind)).foregroundStyle(.secondary)
                     if model.isRunning && model.isRenaming { Button("Cancel") { model.cancel() } } }
             }
             results
-            LogView(text: model.log).frame(minHeight: 60, idealHeight: 80, maxHeight: 120)
+            LogView(text: model.log).frame(minHeight: 30, idealHeight: 80, maxHeight: 120)
         }
         .padding()
+        .pinnedToTop()
     }
 
     private var runTitle: String {
@@ -1313,8 +1359,10 @@ struct ToolDetail: View {
         }
     }
 
+    private var output: String { model.owns(kind) ? model.textOutput : "" }
+
     @ViewBuilder private var results: some View {
-        if kind == .duplicates && (!model.duplicateRows.isEmpty || !model.textOutput.isEmpty) {
+        if kind == .duplicates && (!model.duplicateRows.isEmpty || !output.isEmpty) {
             VStack(spacing: 6) {
                 if !model.duplicateRows.isEmpty {
                     Table(model.duplicateRows) {
@@ -1327,11 +1375,11 @@ struct ToolDetail: View {
                                 .textSelection(.enabled)
                         }.width(min: 120, ideal: 240)
                     }
-                    .frame(minHeight: 200)
+                    .frame(minHeight: 80)
                 }
-                LogView(text: model.textOutput).frame(height: 135)
+                LogView(text: output).frame(minHeight: 50, maxHeight: 135)
             }
-        } else if kind == .stripSalts && (!model.stripRows.isEmpty || !model.textOutput.isEmpty) {
+        } else if kind == .stripSalts && (!model.stripRows.isEmpty || !output.isEmpty) {
             VStack(spacing: 6) {
                 if !model.stripRows.isEmpty {
                     Table(model.stripRows) {
@@ -1340,11 +1388,11 @@ struct ToolDetail: View {
                         TableColumn("Removed") { Text($0.removed).textSelection(.enabled) }.width(min: 160, ideal: 280)
                         TableColumn("Status") { Text($0.status) }.width(min: 120, ideal: 200)
                     }
-                    .frame(minHeight: 170)
+                    .frame(minHeight: 80)
                 }
-                LogView(text: model.textOutput).frame(height: 140)
+                LogView(text: output).frame(minHeight: 50, maxHeight: 140)
             }
-        } else if kind == .standardise && (!model.standardiseRows.isEmpty || !model.textOutput.isEmpty) {
+        } else if kind == .standardise && (!model.standardiseRows.isEmpty || !output.isEmpty) {
             VStack(spacing: 6) {
                 if !model.standardiseRows.isEmpty {
                     Table(model.standardiseRows) {
@@ -1357,9 +1405,9 @@ struct ToolDetail: View {
                         TableColumn("Issues") { Text($0.issues).textSelection(.enabled).help($0.issues) }.width(min: 160, ideal: 300)
                         TableColumn("Changes") { Text($0.changes).textSelection(.enabled).help($0.changes) }.width(min: 160, ideal: 300)
                     }
-                    .frame(minHeight: 190)
+                    .frame(minHeight: 80)
                 }
-                LogView(text: model.textOutput).frame(height: 140)
+                LogView(text: output).frame(minHeight: 50, maxHeight: 140)
             }
         } else if kind == .randomSelection && !model.sampleRows.isEmpty {
             VStack(spacing: 6) {
@@ -1370,8 +1418,8 @@ struct ToolDetail: View {
                     TableColumn("logP") { Text(Self.format($0.values[.logP], 2)).monospacedDigit() }.width(70)
                     TableColumn("Values") { Text(Self.valueSource($0)) }.width(min: 80, ideal: 120)
                 }
-                .frame(minHeight: 120)
-                LogView(text: model.textOutput).frame(height: 120)
+                .frame(minHeight: 80)
+                LogView(text: output).frame(minHeight: 50, maxHeight: 120)
             }
         } else if kind == .properties && !model.propertyRows.isEmpty {
             Table(model.propertyRows) {
@@ -1404,11 +1452,11 @@ struct ToolDetail: View {
             }
         } else if kind.produces3D {
             HSplitView {
-                LogView(text: model.textOutput).frame(minWidth: 200)
-                HTMLView(html: model.previewHTML).frame(minWidth: 260, minHeight: 200)
+                LogView(text: output).frame(minWidth: 200)
+                HTMLView(html: (model.owns(kind) ? model.previewHTML : ToolsViewModel.noPreview)).frame(minWidth: 260, minHeight: 80)
             }
         } else {
-            LogView(text: model.textOutput)
+            LogView(text: output)
         }
     }
 }

@@ -96,7 +96,7 @@ final class RecordIndex: @unchecked Sendable {
             func line(_ a: Int, _ b: Int) -> String {
                 var end = b
                 if end > a && base[end - 1] == 0x0D { end -= 1 }
-                return String(decoding: UnsafeBufferPointer(start: base + a, count: max(0, end - a)), as: UTF8.self)
+                return String(utf8OrLatin1: UnsafeBufferPointer(start: base + a, count: max(0, end - a)))
             }
             while lineStart < n {
                 var lineEnd = lineStart
@@ -151,8 +151,13 @@ final class RecordIndex: @unchecked Sendable {
         return records
     }
 
-    /// The raw text of record `fileIndex` (1-based) for natively indexed files.
+    /// The text of record `fileIndex` (1-based) for natively indexed files, with "\n" line ends.
     func rawRecord(_ fileIndex: Int) throws -> String? {
+        try rawData(fileIndex).map { RecordText($0).text }
+    }
+
+    /// The bytes of record `fileIndex` (1-based) for natively indexed files.
+    func rawData(_ fileIndex: Int) throws -> Data? {
         guard kind != .other, fileIndex >= 1, fileIndex < offsets.count else { return nil }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
@@ -162,15 +167,32 @@ final class RecordIndex: @unchecked Sendable {
         if kind == .lines, let nl = data.firstIndex(of: 0x0A) {
             data = data[..<data.index(after: nl)]      // one line only, not the blank lines after it
         }
-        return String(decoding: data, as: UTF8.self)
+        return data
+    }
+
+    /// The record as SD bytes for export: copied from an SD file as it is, with the edited
+    /// structure if there is one, or converted by obabel from other formats.
+    func sdData(for record: MoleculeRecord) async throws -> Data {
+        let raw = kind == .sdf ? try rawData(record.fileIndex) : nil
+        if let mol = record.editedMolfile {
+            guard let raw else { return Data(MolfileEdit.sdRecord(edited: mol, original: nil, name: record.name).utf8) }
+            let source = RecordText(raw)
+            return source.data(MolfileEdit.sdRecord(edited: mol, original: source.text, name: record.name))
+        }
+        if var raw {
+            if raw.last != 0x0A { raw.append(0x0A) }
+            return raw
+        }
+        let (args, stdin) = try obabelInput(record.fileIndex)
+        return try await OpenBabel.runChecked(args + ["-osdf"], stdin: stdin).stdout
     }
 
     /// obabel arguments that read record `fileIndex`: from stdin when it can be extracted
     /// natively, otherwise with -f/-l on the file. Returns (args, stdin).
     func obabelInput(_ fileIndex: Int) throws -> (args: [String], stdin: Data?) {
-        if let raw = try rawRecord(fileIndex) {
+        if let raw = try rawData(fileIndex) {
             let code = kind == .sdf ? "sdf" : (format.isEmpty ? url.pathExtension.lowercased() : format)
-            return (["-i" + code, "-"], Data(raw.utf8))
+            return (["-i" + code, "-"], raw)
         }
         var args: [String] = []
         if !format.isEmpty { args.append("-i" + format) }
@@ -185,8 +207,13 @@ final class RecordIndex: @unchecked Sendable {
         var stdin: Data?
         if kind == .lines {
             // obabel stops reading SMILES at a blank line, so pass only the indexed lines.
-            stdin = try Data((1...max(1, count)).compactMap { try rawRecord($0) }
-                .map { $0.hasSuffix("\n") ? $0 : $0 + "\n" }.joined().utf8)
+            var lines = Data()
+            for i in 1...max(1, count) {
+                guard let line = try rawData(i) else { continue }
+                lines.append(line)
+                if line.last != 0x0A { lines.append(0x0A) }
+            }
+            stdin = lines
             let code = format.isEmpty ? url.pathExtension.lowercased() : format
             args += ["-i" + code, "-"]
         } else {

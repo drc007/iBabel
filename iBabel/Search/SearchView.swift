@@ -174,7 +174,7 @@ final class SearchViewModel: TaskViewModel {
                 let result = try await self.runLogged(args)
                 count = OpenBabel.convertedCount(in: result.errorOutput) ?? 0
                 if opts.namesOnly {
-                    let text = outPath.flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? result.output
+                    let text = outPath.flatMap { try? Data(contentsOf: URL(fileURLWithPath: $0)) }.map { String(utf8OrLatin1: $0) } ?? result.output
                     self.names = Self.parseNames(text, similarity: false)
                 } else if let outPath {
                     // Preview the saved hits as SMILES.

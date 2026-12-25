@@ -44,7 +44,9 @@ struct InfoRow: Identifiable, Hashable {
 @MainActor
 final class SeekerViewModel: TaskViewModel {
     @Published var query = ""
-    @Published var service = SeekerService.pubchem
+    @Published var service = SeekerService.pubchem {
+        didSet { if service != oldValue { serviceChanged() } }
+    }
     @Published var chemblMode = ChEMBL.Mode.name
     @Published var chemblSimilarity = 70.0
     @Published var pdbMode = RCSB.Mode.keyword
@@ -85,13 +87,21 @@ final class SeekerViewModel: TaskViewModel {
         imageHTML = MoleculeHTML.message("Searching…")
     }
 
+    /// Each service starts with an empty page; a search still running for the last one is dropped.
+    private func serviceChanged() {
+        abandon()
+        clear()
+        imageHTML = MoleculeHTML.message("Search to see a structure")
+    }
+
     func search() {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { status = "Enter something to search for."; return }
         clear()
+        let service = service
         perform("Searching \(service.rawValue)") {
             do {
-                switch self.service {
+                switch service {
                 case .pubchem: try await self.searchPubChem(q)
                 case .cir: try await self.searchCIR(q)
                 case .chembl: try await self.searchChEMBL(q)
@@ -99,9 +109,11 @@ final class SeekerViewModel: TaskViewModel {
                 case .pdb: try await self.searchPDB(q)
                 }
             } catch {
+                if Task.isCancelled { throw error }          // its page has gone
                 self.imageHTML = MoleculeHTML.message(error is CancellationError ? "Cancelled" : "No result")
                 throw error
             }
+            try Task.checkCancellation()
             if self.status.hasSuffix("…") { self.status = "" }
         }
     }
@@ -125,6 +137,7 @@ final class SeekerViewModel: TaskViewModel {
         let props = try await PubChem.properties(namespace: ns, identifier: q,
                                                  ["Title", "IUPACName", "MolecularFormula", "MolecularWeight",
                                                   "SMILES", "InChI", "InChIKey", "XLogP", "TPSA"])
+        try Task.checkCancellation()
         guard let p = props.first else { throw WebServiceError.notFound }
         let cid = p["CID"]?.stringValue ?? ""
         currentSmiles = p["SMILES"]?.stringValue ?? ""
@@ -144,6 +157,7 @@ final class SeekerViewModel: TaskViewModel {
 
     private func searchCIR(_ q: String) async throws {
         let s = try await CIR.summary(q)
+        try Task.checkCancellation()
         currentSmiles = s.smiles
         let pairs: [(String, String?)] = [
             ("SMILES", s.smiles), ("Formula", s.formula), ("MW", s.mw),
@@ -169,7 +183,9 @@ final class SeekerViewModel: TaskViewModel {
             query = try await LocalIdentifiers.inchiKey(fromSmiles: q)
             appendLog("Converted to InChIKey \(query)")
         }
-        chemblResults = try await ChEMBL.search(query, mode: mode, similarity: Int(chemblSimilarity))
+        let found = try await ChEMBL.search(query, mode: mode, similarity: Int(chemblSimilarity))
+        try Task.checkCancellation()
+        chemblResults = found
         chemblSelection = chemblResults.first?.id
         status = "\(chemblResults.count) molecule\(chemblResults.count == 1 ? "" : "s")"
         showChEMBLSelection()
@@ -195,8 +211,10 @@ final class SeekerViewModel: TaskViewModel {
         showDepiction(smiles: m.smiles, fallback: ChEMBL.imageURL(m.id))
         chemblActivities = []
         Task {
-            do { chemblActivities = try await ChEMBL.activities(m.id) }
-            catch { appendLog("ChEMBL activities: \(error.localizedDescription)") }
+            do {
+                let activities = try await ChEMBL.activities(m.id)
+                if chemblSelection == id { chemblActivities = activities }
+            } catch { appendLog("ChEMBL activities: \(error.localizedDescription)") }
         }
     }
 
@@ -218,7 +236,9 @@ final class SeekerViewModel: TaskViewModel {
                 appendLog("Resolved \(q) to InChIKey \(key) via PubChem")
             }
         }
-        unichemSources = try await UniChem.sources(type: type, compound: compound)
+        let sources = try await UniChem.sources(type: type, compound: compound)
+        try Task.checkCancellation()
+        unichemSources = sources
         info = [InfoRow(label: type == "inchi" ? "InChI" : "InChIKey", value: compound)]
         if type == "inchikey", let url = PubChem.imageURL(namespace: "inchikey", identifier: compound) {
             imageHTML = MoleculeHTML.image(url: url)
@@ -231,9 +251,12 @@ final class SeekerViewModel: TaskViewModel {
 
     private func searchPDB(_ q: String) async throws {
         let (ids, total) = try await RCSB.search(q, mode: pdbMode, matchType: pdbMatchType)
+        try Task.checkCancellation()
         pdbTotal = total
         status = "Loading \(ids.count) entries…"
-        pdbEntries = await RCSB.entries(ids)
+        let entries = await RCSB.entries(ids)
+        try Task.checkCancellation()
+        pdbEntries = entries
         if pdbEntries.isEmpty { throw WebServiceError.notFound }
         pdbSelection = pdbEntries.first?.id
         status = total > ids.count ? "\(total.formatted()) entries; showing the top \(ids.count)" : "\(total) entr\(total == 1 ? "y" : "ies")"
@@ -333,7 +356,9 @@ final class SeekerViewModel: TaskViewModel {
             return
         }
         Task {
-            if let svg = try? await Depiction.svg(smiles: smiles) { imageHTML = MoleculeHTML.fitted(svg) }
+            let svg = try? await Depiction.svg(smiles: smiles)
+            guard currentSmiles == smiles else { return }       // something else is shown by now
+            if let svg { imageHTML = MoleculeHTML.fitted(svg) }
             else if let fallback { imageHTML = MoleculeHTML.image(url: fallback) }
         }
     }
@@ -343,10 +368,12 @@ final class SeekerViewModel: TaskViewModel {
             switch self.service {
             case .cir:
                 let sdf = try await CIR.sdf3D(self.query.trimmingCharacters(in: .whitespaces))
+                try Task.checkCancellation()
                 self.viewer3DHTML = MoleculeHTML.viewer3D(sdf, format: "sdf")
             default:
                 guard !self.currentSmiles.isEmpty else { throw WebServiceError.notFound }
                 let sdf = try await Depiction.sdf3D(smiles: self.currentSmiles)
+                try Task.checkCancellation()
                 self.viewer3DHTML = MoleculeHTML.viewer3D(sdf, format: "sdf")
             }
             self.status = ""
@@ -379,7 +406,6 @@ struct SeekerView: View {
                 ForEach(SeekerService.allCases) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 520)
-            .onChange(of: model.service) { _ in model.clear(); model.imageHTML = MoleculeHTML.message("Search to see a structure") }
 
             HStack {
                 TextField(model.service.hint, text: $model.query)
@@ -420,9 +446,10 @@ struct SeekerView: View {
                 }
                 .frame(minWidth: 340)
             }
-            LogView(text: model.log).frame(minHeight: 40, idealHeight: 60, maxHeight: 90)
+            LogView(text: model.log).frame(minHeight: 30, idealHeight: 60, maxHeight: 90)
         }
         .padding()
+        .pinnedToTop()
         #if DEBUG
         .task {
             // IBABEL_SEEKER="PDB|crambin|3d" searches at launch (for snapshot checks).
@@ -509,7 +536,7 @@ struct SeekerView: View {
                 TableColumn("SMILES") { SmilesCell(smiles: $0.smiles) }.width(min: 300, ideal: 700)
             }
             .horizontalScrollBar()
-            .frame(minHeight: 160)
+            .frame(minHeight: 80)
             .onChange(of: model.chemblSelection) { _ in model.showChEMBLSelection() }
             if !model.chemblActivities.isEmpty {
                 Text("Bioactivities (highest pChEMBL first)").font(.headline)
@@ -527,7 +554,7 @@ struct SeekerView: View {
                     TableColumn("pChEMBL") { Text($0.pchembl_value ?? "").monospacedDigit() }.width(min: 60, ideal: 70)
                 }
                 .horizontalScrollBar()
-                .frame(minHeight: 140)
+                .frame(minHeight: 80)
             }
         case .unichem where !model.unichemSources.isEmpty:
             Table(model.unichemSources) {
@@ -540,7 +567,7 @@ struct SeekerView: View {
                     }
                 }
             }
-            .frame(minHeight: 200)
+            .frame(minHeight: 100)
         case .pdb where !model.pdbEntries.isEmpty:
             Table(model.pdbEntries, selection: $model.pdbSelection) {
                 TableColumn("ID", value: \.id).width(50)
@@ -549,7 +576,7 @@ struct SeekerView: View {
                 TableColumn("Resolution", value: \.resolution).width(80)
                 TableColumn("Released", value: \.released).width(85)
             }
-            .frame(minHeight: 200)
+            .frame(minHeight: 100)
             .onChange(of: model.pdbSelection) { _ in model.showPDBSelection() }
         case .cir where !model.names.isEmpty:
             Text("Names and identifiers").font(.headline)
@@ -564,7 +591,7 @@ struct SeekerView: View {
             TableColumn("Property", value: \.label).width(110)
             TableColumn("Value") { row in Text(row.value).textSelection(.enabled).lineLimit(3) }
         }
-        .frame(minHeight: 150)
+        .frame(minHeight: 80)
         .contextMenu(forSelectionType: InfoRow.ID.self) { ids in
             if let id = ids.first, let row = model.info.first(where: { $0.id == id }) {
                 Button("Copy \(row.label)") { model.copy(row.value) }

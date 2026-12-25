@@ -33,6 +33,11 @@ enum DebugSnapshots {
                 if ProcessInfo.processInfo.environment["IBABEL_SNAPSHOT_QUIT"] == "1" { NSApp.terminate(nil) }
                 return
             }
+            // IBABEL_SNAPSHOT_SIZE="1150x700" sets the size of the window's content.
+            let size = (ProcessInfo.processInfo.environment["IBABEL_SNAPSHOT_SIZE"] ?? "").split(separator: "x").compactMap { Double($0) }
+            if size.count == 2 {
+                NSApp.windows.first { $0.identifier?.rawValue == "iBabelwindow" }?.setContentSize(NSSize(width: size[0], height: size[1]))
+            }
             for tab in tabs {
                 guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "iBabelwindow" }),
                       let tabVC = findTabController(window.contentViewController) else { continue }

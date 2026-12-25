@@ -48,6 +48,9 @@ enum SDFieldRename {
         let offsets = try await offsets(input)
         let partial = output.appendingPathExtension("partial")
         let work = Task.detached { () throws -> Outcome in
+            // New names are written in the file's own encoding.
+            let latin1 = try names.values.contains { $0.utf8.contains { $0 >= 0x80 } } && FileScanner.isLatin1(input)
+            let names = names.mapValues { (latin1 ? $0.latin1Data : nil) ?? Data($0.utf8) }
             let data = try Data(contentsOf: input, options: .alwaysMapped)
             let last = offsets.last ?? 0
             guard last <= data.count else { throw CocoaError(.fileReadCorruptFile) }
@@ -96,15 +99,15 @@ enum SDFieldRename {
     }
 
     private static func rewrite(_ bytes: SDFields.Bytes, _ records: [Range<Int>],
-                                _ names: [String: String]) -> (data: Data, headers: Int) {
+                                _ names: [String: Data]) -> (data: Data, headers: Int) {
         guard let first = records.first?.lowerBound, let end = records.last?.upperBound else { return (Data(), 0) }
         var out = Data(capacity: end - first + 4096)
         var copied = first, headers = 0
         for r in records {
             SDFields.forEach(in: SDFields.Bytes(rebasing: bytes[r]), wanted: { _ in false }, header: { name, range in
-                guard let new = names[name], new != name else { return }
+                guard let new = names[name] else { return }
                 out.append(SDFields.Bytes(rebasing: bytes[copied..<(r.lowerBound + range.lowerBound)]))
-                out.append(contentsOf: new.utf8)
+                out.append(new)
                 copied = r.lowerBound + range.upperBound
                 headers += 1
             }, visit: { _, _ in })

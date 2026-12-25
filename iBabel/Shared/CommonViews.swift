@@ -14,6 +14,8 @@ class TaskViewModel: ObservableObject {
     @Published var isRunning = false
     @Published var status = ""
     private var currentTask: Task<Void, Never>?
+    /// Goes up when work is abandoned, so what it still reports is ignored.
+    private var generation = 0
 
     func appendLog(_ text: String) {
         log += text.hasSuffix("\n") ? text : text + "\n"
@@ -24,13 +26,17 @@ class TaskViewModel: ObservableObject {
         guard !isRunning else { return }
         isRunning = true
         status = label + "…"
+        let started = generation
         currentTask = Task {
             do {
                 try await work()
+                guard started == generation else { return }
                 if status == label + "…" { status = "" }
             } catch is CancellationError {
+                guard started == generation else { return }
                 status = "Cancelled"
             } catch {
+                guard started == generation else { return }
                 status = "Failed"
                 appendLog("Error: " + error.localizedDescription)
             }
@@ -39,6 +45,15 @@ class TaskViewModel: ObservableObject {
     }
 
     func cancel() { currentTask?.cancel() }
+
+    /// Cancels the work and forgets it, for when the page it belongs to has gone.
+    func abandon() {
+        currentTask?.cancel()
+        currentTask = nil
+        generation += 1
+        isRunning = false
+        status = ""
+    }
 
     /// Runs obabel (or a sibling tool), logging the command line and any messages.
     @discardableResult
@@ -141,6 +156,8 @@ struct RunBar: View {
     var showCommand: (() -> Void)? = nil
     /// False when the view shows its own Cancel button.
     var showsCancel = true
+    /// Shown instead of the model's own status.
+    var status: String? = nil
     let action: () -> Void
 
     var body: some View {
@@ -148,7 +165,7 @@ struct RunBar: View {
             if let showCommand { Button("Show command", action: showCommand) }
             Spacer()
             if model.isRunning { ProgressView().controlSize(.small) }
-            Text(model.status).foregroundStyle(.secondary).lineLimit(1)
+            Text(status ?? model.status).foregroundStyle(.secondary).lineLimit(1)
             if model.isRunning && showsCancel {
                 Button("Cancel") { model.cancel() }
             }
@@ -243,6 +260,12 @@ private struct TableScrollConfigurator: NSViewRepresentable {
 }
 
 extension View {
+    /// Fills the page from the top: content too tall for the window is cut off at the bottom
+    /// instead of pushing its title out of sight at the top.
+    func pinnedToTop() -> some View {
+        frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+    }
+
     /// Shows a horizontal scroll bar on a `Table` so wide columns (e.g. SMILES) can be scrolled into view.
     func horizontalScrollBar() -> some View {
         background(TableScrollConfigurator().frame(width: 0, height: 0))

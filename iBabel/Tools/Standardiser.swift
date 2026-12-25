@@ -1095,7 +1095,7 @@ enum Standardiser {
         let rate0 = o.inchiChecks ? assumedRate : assumedRate * 4
         progress(.init(phase: .selecting, fraction: 0, secondsLeft: Double(n) / rate0, total: n))
 
-        let reader = try RandomSelection.RecordReader(url: o.input, ends: ends)
+        let reader = try RandomSelection.RecordReader(url: o.input, ends: ends, latin1File: FileScanner.isLatin1(o.input))
         func tempURL(_ url: URL) -> URL {
             url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString.prefix(8)).partial")
         }
@@ -1161,7 +1161,8 @@ enum Standardiser {
 
     /// One record on its way through a batch.
     private struct Work {
-        var original: String
+        let source: RecordText
+        var original: String { source.text }
         var title = ""
         var smilesRest: Substring = ""
         var molText: String?         // the connection table worked on (SDF, or from SMILES)
@@ -1214,8 +1215,8 @@ enum Standardiser {
         // 1. Read; SMILES are turned into connection tables by Open Babel.
         var smilesItems: [(slot: Int, text: String)] = []
         for k in range {
-            let text = String(decoding: reader.record(k), as: UTF8.self)
-            var w = Work(original: text)
+            let source = reader.text(k), text = source.text
+            var w = Work(source: source)
             if text.allSatisfy({ $0.isWhitespace }) { w.empty = true; work.append(w); continue }
             if o.sdf {
                 w.title = RandomSelection.sdTitle(text)
@@ -1434,7 +1435,7 @@ enum Standardiser {
                 }
             }
             if !text.hasSuffix("\n") { text += "\n" }
-            if w.rejected { r.rejects.append(Data(text.utf8)) } else { r.output.append(Data(text.utf8)) }
+            if w.rejected { r.rejects.append(w.source.data(text)) } else { r.output.append(w.source.data(text)) }
         }
         return r
     }
