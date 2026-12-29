@@ -27,7 +27,9 @@
   patterns a molecule actually contains are found by splitting the matched screen eight ways at a
   time. 149,396 molecules against those 1,790 filters take about ten
   minutes on a 24-core Mac (218 s screening, 374 s identifying, 0.7 s writing); 125,034 of them
-  matched at least one filter.
+  matched at least one filter. The same 1,790 filters over the 4.8 million molecules of a 13.8 GB
+  supplier catalogue take 4 h 46 m (7,683 s screening, 9,457 s identifying, 174 s writing) and write
+  all 4,824,879 records back out, 2,719,154 of them matching at least one filter.
 - **ECFP2 is now the default fingerprint** for similarity searching; substructure searches still
   start with FP2, and the fingerprint follows the search type until you pick one yourself.
 

@@ -58,9 +58,12 @@ SMARTS filter list packed into 43 combined screens.
 |---|---:|---:|---:|---:|---:|---:|
 | ZINC subset | 20,022 | 1,790 | 16,748 | 37 s | 65 s | 0.1 s |
 | ZINC sample | 149,396 | 1,790 | 125,034 | 218 s | 374 s | 0.7 s |
+| Supplier catalogue (13.8 GB) | 4,824,879 | 1,790 | 2,719,154 | 7,683 s | 9,457 s | 174 s |
 
 Searching those 1,790 filters one at a time with `obabel` would mean 1,790 passes over the file,
-about 13 hours for the 149,396-molecule file.
+about 13 hours for the 149,396-molecule file. The 4.8 million-molecule catalogue took 4 h 46 m in
+all and produced a 14.0 GB annotated file with every one of its 4,824,879 records, 2,105,725 of them
+carrying an empty field.
 
 ### Multi-structure similarity
 
