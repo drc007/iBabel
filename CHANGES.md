@@ -8,6 +8,16 @@
   compares them itself on all cores: 100 queries against 150,000 molecules take about a tenth of a
   second once the index is built; 4.8 million take about two. A molecule whose score is exactly the
   threshold counts as a hit, where Open Babel's own `-at` search drops it.
+- **Multi-substructure search** (Search ▸ Multi-substructure): searches with every pattern of a
+  query file at once — a tab- or comma-separated list of a SMARTS and its description, or a
+  structure file whose molecules are the queries. Every molecule containing any of the patterns is
+  listed and saved once, with the descriptions of the patterns it contains as `Matched_substructures`
+  (comma separated), the patterns themselves as `Matching_SMARTS`, and how many matched as
+  `Substructures_matched`. The patterns are combined into one recursive SMARTS, so the database is
+  parsed once rather than once per pattern, and the records are matched in parallel batches: 25
+  reactive-group patterns over 149,396 molecules take 26 seconds, against about 11 minutes for 25
+  `obabel` runs; the same 25 patterns over the 4.8 million molecules of a 13.8 GB supplier catalogue
+  take 8.5 minutes and find 87,380 molecules. No index is needed.
 - **ECFP2 is now the default fingerprint** for similarity searching; substructure searches still
   start with FP2, and the fingerprint follows the search type until you pick one yourself.
 

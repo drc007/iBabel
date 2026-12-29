@@ -35,6 +35,7 @@ final class SearchViewModel: TaskViewModel {
     @Published var sortOrder = [KeyPathComparator(\SearchHit.rank)]
     @Published var lastSearchWasSimilarity = false
     @Published var lastSearchWasMulti = false
+    @Published var lastSearchWasSubstructure = false
     @Published var selectedHit: SearchHit.ID?
     @Published var depictionHTML = MoleculeHTML.message("Select a result to see its structure")
     @Published var indexInfo = ""
@@ -139,9 +140,10 @@ final class SearchViewModel: TaskViewModel {
 
     func search() {
         guard Alerts.requireObabel() else { return }
+        if options.kind == .multiSubstructure { substructureSearch(); return }
         if options.kind.isMulti { multiSearch(); return }
         hits = []; names = []; selectedHit = nil
-        browsing = false; lastSearchWasMulti = false
+        browsing = false; lastSearchWasMulti = false; lastSearchWasSubstructure = false
         resultsAreNames = options.namesOnly
         let opts = options
         let out = outputPath.trimmingCharacters(in: .whitespaces)
@@ -213,7 +215,7 @@ final class SearchViewModel: TaskViewModel {
     func multiSearch() {
         hits = []; names = []; selectedHit = nil
         browsing = false; resultsAreNames = false
-        lastSearchWasSimilarity = true; lastSearchWasMulti = true
+        lastSearchWasSimilarity = true; lastSearchWasMulti = true; lastSearchWasSubstructure = false
         let opts = options
         let out = outputPath.trimmingCharacters(in: .whitespaces)
         perform("Searching") {
@@ -312,6 +314,81 @@ final class SearchViewModel: TaskViewModel {
         }
     }
 
+    // MARK: Multi-substructure
+
+    /// Searches for every pattern of a query file in one pass over the database, then says which
+    /// patterns each molecule that passed contains.
+    func substructureSearch() {
+        hits = []; names = []; selectedHit = nil
+        browsing = false; resultsAreNames = false
+        lastSearchWasSimilarity = false; lastSearchWasMulti = true; lastSearchWasSubstructure = true
+        let opts = options
+        let out = outputPath.trimmingCharacters(in: .whitespaces)
+        perform("Searching") {
+            let queryFile = try opts.substructureSettings()
+            guard let obabel = OpenBabel.obabelURL else { throw RandomSelection.SelectionError.noObabel }
+            let database = URL(fileURLWithPath: opts.databasePath)
+            let ext = database.pathExtension.lowercased()
+            let sdf = ["sdf", "sd", "mol", "mdl"].contains(ext)
+            guard sdf || ["smi", "ism", "can", "smiles", "txt"].contains(ext) else {
+                throw MultiSimilarity.MultiError.unsupportedDatabase(database.lastPathComponent)
+            }
+            let o = MultiSubstructure.Options(queryFile: queryFile, database: database, sdf: sdf,
+                                              output: out.isEmpty ? nil : URL(fileURLWithPath: out),
+                                              obabel: obabel, previewLimit: Self.previewLimit)
+            self.appendLog("$ searching \(database.lastPathComponent) for the patterns in \(queryFile.lastPathComponent)")
+            let stop = RandomSelection.CancelFlag()
+            let finished = RandomSelection.CancelFlag()
+            let report = Throttle { f in
+                Task { @MainActor in
+                    guard !finished.isSet else { return }
+                    self.status = "Searching… \(Int(f * 100))%"
+                }
+            }
+            let outcome: MultiSubstructure.Outcome
+            do {
+                outcome = try await withTaskCancellationHandler {
+                    try await MultiSubstructure.run(o, isCancelled: { stop.isSet },
+                                                    progress: { report.report($0) })
+                } onCancel: { stop.set() }
+            } catch {
+                finished.set()
+                throw error
+            }
+            finished.set()
+            try Task.checkCancellation()
+
+            self.appendLog("\(outcome.patterns) patterns × \(outcome.databaseRecords) records: "
+                           + "\(outcome.hits.count) molecules matched"
+                           + (outcome.oneScreen ? "" : " (searched one pattern at a time)") + ", "
+                           + String(format: "in %.1f s, written in %.1f s",
+                                    outcome.searchSeconds, outcome.writeSeconds))
+            if let output = o.output { self.appendLog("Saved \(outcome.written) hits to \(output.path)") }
+            self.hits = try await self.substructureRows(outcome)
+            self.sortOrder = [KeyPathComparator(\SearchHit.rank)]
+            let n = outcome.hits.count
+            self.status = "\(n) molecule\(n == 1 ? "" : "s") matched \(outcome.patterns) "
+                + "pattern\(outcome.patterns == 1 ? "" : "s")"
+                + (n > Self.previewLimit ? " (showing the first \(Self.previewLimit))" : "")
+        }
+    }
+
+    private func substructureRows(_ outcome: MultiSubstructure.Outcome) async throws -> [SearchHit] {
+        let shown = outcome.previewHits
+        var smiles = [String](repeating: "", count: shown.count)
+        if let preview = outcome.previewFile {
+            let result = try await OpenBabel.run([preview.path, "-osmi", "-l", "\(shown.count)"])
+            for (i, line) in result.output.split(separator: "\n").prefix(shown.count).enumerated() {
+                smiles[i] = String(line.split(separator: "\t").first ?? "")
+            }
+        }
+        return shown.enumerated().map { i, hit in
+            let title = hit.title.isEmpty ? "record \(hit.record + 1)" : hit.title
+            return SearchHit(id: i, smiles: smiles[i], title: title, similarity: nil,
+                             queryName: hit.descriptions, queriesMatched: hit.patterns.count)
+        }
+    }
+
     // MARK: Browse
 
     /// Loads the file to be searched into the results table so it can be looked through first.
@@ -323,7 +400,8 @@ final class SearchViewModel: TaskViewModel {
         let url = URL(fileURLWithPath: path)
         let format = options.databaseFormat
         hits = []; names = []; selectedHit = nil
-        browsing = true; resultsAreNames = false; lastSearchWasSimilarity = false; lastSearchWasMulti = false
+        browsing = true; resultsAreNames = false
+        lastSearchWasSimilarity = false; lastSearchWasMulti = false; lastSearchWasSubstructure = false
         perform("Reading \(url.lastPathComponent)") {
             let limit = Self.browseLimit
             let index = RecordIndex(url: url, format: format)
@@ -415,6 +493,22 @@ final class SearchViewModel: TaskViewModel {
     }
 
     #if DEBUG
+    /// IBABEL_SUBSTRUCT="<patterns file>|<database>[|<output>]" runs a multi-substructure search.
+    func debugSubstructureSearch() async {
+        let parts = (ProcessInfo.processInfo.environment["IBABEL_SUBSTRUCT"] ?? "").components(separatedBy: "|")
+        guard parts.count >= 2 else { return }
+        options.kind = .multiSubstructure
+        options.queryFile = parts[0]
+        options.databasePath = parts[1]
+        if parts.count > 2 { outputPath = parts[2] }
+        refreshIndexInfo()
+        search()
+        while isRunning { try? await Task.sleep(nanoseconds: 200_000_000) }
+        if let first = hits.first { selectedHit = first.id; showSelected() }
+        NSLog("[SubstructTest] hits=%d status=%@ first=%@ log=%@", hits.count, status,
+              hits.first?.queryName ?? "-", log.split(separator: "\n").suffix(3).joined(separator: " | "))
+    }
+
     /// IBABEL_MULTI="<query file>|<database>|<threshold>[|<max per query>][|<output>]" runs a
     /// multi-structure search at launch (for snapshots and checks).
     func debugMultiSearch() async {
@@ -499,6 +593,7 @@ struct SearchView: View {
         #if DEBUG
         .task { await model.debugSearch() }
         .task { await model.debugMultiSearch() }
+        .task { await model.debugSubstructureSearch() }
         #endif
     }
 
@@ -526,10 +621,12 @@ struct SearchView: View {
 
     private var searchForm: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if model.options.kind.isMulti {
+            if model.options.kind.usesQueryFile {
                 HStack {
                     FileField(label: "Query file", path: $model.options.queryFile)
-                    Text("SD, SMILES or CSV — every molecule in it is searched for")
+                    Text(model.options.kind.isMultiSubstructure
+                         ? "A SMARTS pattern and its description on each line, or a structure file"
+                         : "SD, SMILES or CSV — every molecule in it is searched for")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
             } else {
@@ -559,6 +656,9 @@ struct SearchView: View {
                     TextField("0.7", text: $model.options.tanimoto).frame(width: 60)
                 case .similarityTop:
                     TextField("20", text: $model.options.topN).frame(width: 60)
+                case .multiSubstructure:
+                    Text("every pattern in the file, in one pass")
+                        .font(.caption).foregroundStyle(.secondary)
                 case .multi:
                     TextField("0.7", text: $model.options.tanimoto).frame(width: 60)
                         .help("Keep every molecule whose Tanimoto coefficient reaches this")
@@ -574,13 +674,14 @@ struct SearchView: View {
                     }
                 }
                 .labelsHidden().frame(width: 300)
-                .disabled(model.options.databaseIsIndex)
+                .disabled(model.options.databaseIsIndex || model.options.kind.isMultiSubstructure)
                 .onChange(of: model.options.fingerprint) { _ in
                     model.options.fingerprintChosen = true
                     model.refreshIndexInfo()
                 }
                 Button("Build index") { model.buildIndexNow() }
-                    .disabled(model.options.databasePath.isEmpty || model.options.databaseIsIndex || model.isRunning)
+                    .disabled(model.options.databasePath.isEmpty || model.options.databaseIsIndex
+                              || model.options.kind.isMultiSubstructure || model.isRunning)
                 Spacer()
             }
             HStack {
@@ -589,11 +690,16 @@ struct SearchView: View {
                     .disabled(model.options.kind.isMulti)
                 Toggle("Tanimoto in saved titles", isOn: $model.options.addTanimotoToTitle).help("Also append the Tanimoto score to each title in the saved hits file (-aa). The results table always shows it in its own column.")
                     .disabled(!model.options.kind.isSimilarity || model.options.kind.isMulti)
-                Text("Max candidates")
-                TextField("4000", text: $model.options.maxCandidates).frame(width: 60)
+                if !model.options.kind.isMultiSubstructure {
+                    Text("Max candidates")
+                    TextField("4000", text: $model.options.maxCandidates).frame(width: 60)
+                }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 1) {
-                    Text(model.indexInfo).foregroundStyle(.secondary)
+                    // A multi-substructure search reads the file itself and uses no index.
+                    Text(model.options.kind.isMultiSubstructure
+                         ? "No index needed: every pattern is searched in one pass over the file."
+                         : model.indexInfo).foregroundStyle(.secondary)
                     if model.options.fingerprint.hasPrefix("ECFP") && !model.options.kind.isSimilarity {
                         Text("ECFP is meant for similarity; substructure pre-screening works best with FP2.")
                             .foregroundStyle(.orange)
@@ -638,6 +744,19 @@ struct SearchView: View {
                         TableColumn("Similarity", value: \.similaritySort) { Text($0.similarityText).monospacedDigit() }
                             .width(min: 60, ideal: 80, max: 100)
                     }
+                } else if model.lastSearchWasSubstructure {
+                    Table(model.sortedHits, selection: $model.selectedHit, sortOrder: $model.sortOrder) {
+                        TableColumn("#", value: \.rank) { Text("\($0.rank)").foregroundStyle(.secondary) }.width(40)
+                        TableColumn("Title", value: \.title).width(min: 80, ideal: 140)
+                        TableColumn("Substructures", value: \.queryName) { hit in
+                            Text(hit.queryName).help(hit.queryName)
+                        }
+                        .width(min: 120, ideal: 260, max: 460)
+                        TableColumn("SMILES", value: \.smiles) { SmilesCell(smiles: $0.smiles) }.width(min: 240, ideal: 600)
+                    }
+                    .horizontalScrollBar()
+                    .onChange(of: model.selectedHit) { _ in model.showSelected() }
+                    .hitActions(model)
                 } else if model.lastSearchWasMulti {
                     Table(model.sortedHits, selection: $model.selectedHit, sortOrder: $model.sortOrder) {
                         TableColumn("#", value: \.rank) { Text("\($0.rank)").foregroundStyle(.secondary) }.width(40)

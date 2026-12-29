@@ -90,7 +90,9 @@ enum MultiSimilarity {
         guard isCommaSeparated(url) else { return url }
         let text = String(utf8OrLatin1: try Data(contentsOf: url))
         var out = ""
-        for (i, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+        // Split on any line end: in Swift "\r\n" is one Character, so splitting a Windows file on
+        // "\n" alone would give one long line.
+        for (i, line) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             let row = line.hasSuffix("\r") ? line.dropLast() : line
             if row.trimmingCharacters(in: .whitespaces).isEmpty { continue }
             let fields = row.split(separator: ",", omittingEmptySubsequences: false)

@@ -1825,6 +1825,13 @@ final class MultiSimilarityTests: XCTestCase {
         // A plain SMILES file is used as it is.
         let smi = try file("queries.smi", smilesText)
         XCTAssertEqual(try MultiSimilarity.readableQueryFile(smi), smi)
+
+        // The same file saved on Windows: "\r\n" is one Character in Swift, so splitting on "\n"
+        // alone would make the whole file one row.
+        let windows = try file("windows.csv", ("Structure,Name\n" + molecules.prefix(2)
+            .map { "\($0.0),\($0.1)\n" }.joined()).replacingOccurrences(of: "\n", with: "\r\n"))
+        XCTAssertEqual(try String(contentsOf: try MultiSimilarity.readableQueryFile(windows), encoding: .utf8),
+                       molecules.prefix(2).map { "\($0.0)\t\($0.1)\n" }.joined())
     }
 
     // MARK: The whole search
@@ -1919,5 +1926,240 @@ final class MultiSimilarityTests: XCTestCase {
         let o = try await options(queries: queries, database: database, sdf: false, output: output, threshold: 0.95)
         XCTAssertThrowsError(try MultiSimilarity.run(o))
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+    }
+}
+
+// MARK: - Multi-substructure
+
+/// Searching a database for every pattern of a query file: how the patterns are read, that the
+/// combined screen finds exactly what the patterns find one at a time, and what is written.
+final class MultiSubstructureTests: XCTestCase {
+    private var dir: URL!
+    private var obabel: URL!
+
+    private let molecules = [
+        ("CCOO", "peroxide"), ("CC(=O)OC(C)=O", "anhydride"), ("CCCBr", "alkyl-bromide"),
+        ("c1ccccc1", "benzene"), ("CC(=O)Cl", "acid-chloride"), ("CCO", "ethanol"),
+        ("CC(=O)OOC(C)=O", "diacyl-peroxide"), ("CN1C=NC2=C1C(=O)N(C)C(=O)N2C", "caffeine"),
+        ("CC(=O)OC(=O)CBr", "anhydride-bromide"),
+    ]
+    private var smilesText: String { molecules.map { "\($0.0) \($0.1)\n" }.joined() }
+
+    /// A tab-separated SMARTS file with quoted fields and a header, as supplied lists have.
+    private var patternText: String {
+        """
+        SMARTS\tDescription
+        "[Br,Cl,I][CX4;CH,CH2]"\tReactive alkyl halides
+        OO\tPeroxides
+        C(=O)OC(=O)\tAcid anhydrides
+        "[S,C](=[O,S])[F,Br,Cl,I]"\t"Acid halides, reactive"
+
+        """
+    }
+
+    override func setUp() async throws {
+        guard let url = OpenBabel.obabelURL else { throw XCTSkip("obabel not installed") }
+        obabel = url
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("ibabel-smarts-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    override func tearDown() { if let dir { try? FileManager.default.removeItem(at: dir) } }
+
+    private func file(_ name: String, _ text: String) throws -> URL {
+        let url = dir.appendingPathComponent(name)
+        try Data(text.utf8).write(to: url)
+        return url
+    }
+
+    private func sdf(from smiles: String) async throws -> String {
+        let r = try await ProcessRunner.run(obabel, ["-ismi", "-", "-osdf", "--gen2D"], stdin: Data(smiles.utf8))
+        return String(decoding: r.stdout, as: UTF8.self)
+    }
+
+    private func options(patterns: URL, database: URL, sdf: Bool, output: URL?) -> MultiSubstructure.Options {
+        MultiSubstructure.Options(queryFile: patterns, database: database, sdf: sdf, output: output,
+                                  obabel: obabel, workers: 2, batch: 3)
+    }
+
+    // MARK: Reading the patterns
+
+    func testReadsPatternsWithQuotesAndHeader() async throws {
+        let patterns = try await MultiSubstructure.patterns(from: try file("p.txt", patternText), obabel: obabel)
+        XCTAssertEqual(patterns.map(\.smarts),
+                       ["[Br,Cl,I][CX4;CH,CH2]", "OO", "C(=O)OC(=O)", "[S,C](=[O,S])[F,Br,Cl,I]"])
+        XCTAssertEqual(patterns.map(\.description),
+                       ["Reactive alkyl halides", "Peroxides", "Acid anhydrides", "Acid halides, reactive"])
+    }
+
+    /// A pattern file saved on Windows: in Swift "\r\n" is one Character, so it must not be split
+    /// on "\n" alone.
+    func testWindowsPatternFile() async throws {
+        let crlf = patternText.replacingOccurrences(of: "\n", with: "\r\n")
+        let patterns = try await MultiSubstructure.patterns(from: try file("p.txt", crlf), obabel: obabel)
+        XCTAssertEqual(patterns.map(\.smarts),
+                       ["[Br,Cl,I][CX4;CH,CH2]", "OO", "C(=O)OC(=O)", "[S,C](=[O,S])[F,Br,Cl,I]"])
+        XCTAssertEqual(patterns.map(\.description).last, "Acid halides, reactive")
+    }
+
+    func testPatternWithoutDescriptionDescribesItself() async throws {
+        let patterns = try await MultiSubstructure.patterns(from: try file("p.txt", "OO\nN=C=N\n"), obabel: obabel)
+        XCTAssertEqual(patterns, [MultiSubstructure.Pattern(smarts: "OO", description: "OO"),
+                                  MultiSubstructure.Pattern(smarts: "N=C=N", description: "N=C=N")])
+    }
+
+    /// A structure file can be the query: each molecule's SMILES is the pattern, its name the description.
+    func testStructureFileAsQueries() async throws {
+        let queries = try file("q.sdf", try await sdf(from: "CCOO peroxide\nCC(=O)Cl acyl-chloride\n"))
+        let patterns = try await MultiSubstructure.patterns(from: queries, obabel: obabel)
+        XCTAssertEqual(patterns.count, 2)
+        XCTAssertEqual(patterns.map(\.description), ["peroxide", "acyl-chloride"])
+        XCTAssertFalse(patterns.contains { $0.smarts.isEmpty })
+    }
+
+    func testEmptyPatternFileIsReported() async throws {
+        let empty = try file("none.txt", "SMARTS\tDescription\n\n")
+        do {
+            _ = try await MultiSubstructure.patterns(from: empty, obabel: obabel)
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("none.txt"))
+        }
+    }
+
+    // MARK: The combined screen
+
+    func testCombinedSmartsIsTheUnion() async throws {
+        let patterns = try await MultiSubstructure.patterns(from: try file("p.txt", patternText), obabel: obabel)
+        let combined = try XCTUnwrap(MultiSubstructure.combined(patterns))
+        XCTAssertTrue(combined.hasPrefix("[$(") && combined.hasSuffix(")]"))
+        let usable = await MultiSubstructure.isUsable(combined, obabel: obabel)
+        XCTAssertTrue(usable)
+
+        let database = try file("db.smi", smilesText)
+        func names(_ smarts: String) async throws -> Set<String> {
+            let r = try await ProcessRunner.run(obabel, [database.path, "-otxt", "-s", smarts])
+            return Set(String(decoding: r.stdout, as: UTF8.self).split(separator: "\n").map {
+                $0.trimmingCharacters(in: .whitespaces)
+            })
+        }
+        var union = Set<String>()
+        for p in patterns { union.formUnion(try await names(p.smarts)) }
+        let combinedNames = try await names(combined)
+        XCTAssertEqual(combinedNames, union)
+        XCTAssertFalse(union.isEmpty)
+    }
+
+    /// A pattern in two parts can't be combined with the others, so each is searched on its own —
+    /// and that finds the same molecules.
+    func testPatternsThatCannotBeCombined() async throws {
+        XCTAssertNil(MultiSubstructure.combined([MultiSubstructure.Pattern(smarts: "OO.CC", description: "two parts")]))
+        let database = try file("db.smi", smilesText)
+        let combined = try await MultiSubstructure.run(options(patterns: try file("p.txt", patternText),
+                                                                database: database, sdf: false, output: nil))
+        XCTAssertTrue(combined.oneScreen)
+
+        let separate = try await MultiSubstructure.run(
+            options(patterns: try file("p2.txt", patternText + "OO.CC\ttwo parts\n"),
+                    database: database, sdf: false, output: nil))
+        XCTAssertFalse(separate.oneScreen)
+        XCTAssertEqual(separate.patterns, 5)
+        XCTAssertEqual(separate.hits.map(\.title), combined.hits.map(\.title))
+        XCTAssertEqual(separate.hits.map(\.descriptions), combined.hits.map(\.descriptions))
+    }
+
+    // MARK: The whole search
+
+    func testFindsEveryPatternAndListsThemAll() async throws {
+        let database = try file("db.sdf", try await sdf(from: smilesText))
+        let output = dir.appendingPathComponent("hits.sdf")
+        let outcome = try await MultiSubstructure.run(options(patterns: try file("p.txt", patternText),
+                                                              database: database, sdf: true, output: output))
+        XCTAssertTrue(outcome.oneScreen)
+        XCTAssertEqual(outcome.patterns, 4)
+        XCTAssertEqual(outcome.databaseRecords, molecules.count)
+        XCTAssertEqual(outcome.written, outcome.hits.count)
+
+        let byTitle = Dictionary(uniqueKeysWithValues: outcome.hits.map { ($0.title, $0) })
+        XCTAssertEqual(byTitle["peroxide"]?.descriptions, "Peroxides")
+        XCTAssertEqual(byTitle["alkyl-bromide"]?.descriptions, "Reactive alkyl halides")
+        XCTAssertEqual(byTitle["anhydride"]?.descriptions, "Acid anhydrides")
+        XCTAssertNil(byTitle["benzene"], "benzene contains none of the patterns")
+        XCTAssertNil(byTitle["ethanol"])
+        XCTAssertEqual(byTitle["diacyl-peroxide"]?.descriptions, "Peroxides")
+        // An anhydride that is also an alkyl bromide: every match is listed, in the file's order.
+        XCTAssertEqual(byTitle["anhydride-bromide"]?.descriptions, "Reactive alkyl halides,Acid anhydrides")
+        XCTAssertEqual(byTitle["anhydride-bromide"]?.patterns.count, 2)
+        // An acid chloride matches the halide pattern.
+        XCTAssertEqual(byTitle["acid-chloride"]?.descriptions, "Acid halides, reactive")
+
+        let records = try String(contentsOf: output, encoding: .utf8).components(separatedBy: "$$$$\n").dropLast()
+        XCTAssertEqual(records.count, outcome.hits.count)
+        let both = try XCTUnwrap(records.first { $0.hasPrefix("anhydride-bromide\n") })
+        XCTAssertEqual(RandomSelection.sdValue(both, field: MultiSubstructure.matchesField),
+                       "Reactive alkyl halides,Acid anhydrides")
+        XCTAssertEqual(RandomSelection.sdValue(both, field: MultiSubstructure.countField), "2")
+        XCTAssertEqual(RandomSelection.sdValue(both, field: MultiSubstructure.smartsField),
+                       "[Br,Cl,I][CX4;CH,CH2],C(=O)OC(=O)")
+    }
+
+    func testSmilesDatabaseWritesDescriptionsInTheTitle() async throws {
+        let database = try file("db.smi", smilesText)
+        let output = dir.appendingPathComponent("hits.smi")
+        let outcome = try await MultiSubstructure.run(options(patterns: try file("p.txt", patternText),
+                                                              database: database, sdf: false, output: output))
+        let lines = try String(contentsOf: output, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(lines.count, outcome.hits.count)
+        XCTAssertTrue(lines.contains { $0.hasSuffix("peroxide Peroxides") }, "\(lines)")
+    }
+
+    /// Windows line ends and Latin-1 text survive, and the same molecules are found.
+    func testWindowsAndLatin1Databases() async throws {
+        var plain = try await sdf(from: smilesText)
+        plain = plain.replacingOccurrences(of: "$$$$\n", with: "> <Note>\nUniversit\u{E9} \u{B5}M\n\n$$$$\n")
+        let patterns = try file("p.txt", patternText)
+
+        let plainFile = try file("plain.sdf", plain)
+        let plainOut = dir.appendingPathComponent("plain-hits.sdf")
+        let expected = try await MultiSubstructure.run(options(patterns: patterns, database: plainFile,
+                                                               sdf: true, output: plainOut))
+        let expectedText = try String(contentsOf: plainOut, encoding: .utf8)
+
+        for (name, crlf, latin1) in [("crlf", true, false), ("latin1", false, true), ("both", true, true)] {
+            let text = crlf ? plain.replacingOccurrences(of: "\n", with: "\r\n") : plain
+            let input = dir.appendingPathComponent("\(name).sdf")
+            try XCTUnwrap(text.data(using: latin1 ? .isoLatin1 : .utf8)).write(to: input)
+            let output = dir.appendingPathComponent("\(name)-hits.sdf")
+            let outcome = try await MultiSubstructure.run(options(patterns: patterns, database: input,
+                                                                   sdf: true, output: output))
+            XCTAssertEqual(outcome.hits.map(\.title), expected.hits.map(\.title), name)
+            XCTAssertEqual(outcome.hits.map(\.descriptions), expected.hits.map(\.descriptions), name)
+            let wantedText = crlf ? expectedText.replacingOccurrences(of: "\n", with: "\r\n") : expectedText
+            let wanted = try XCTUnwrap(wantedText.data(using: latin1 ? .isoLatin1 : .utf8))
+            XCTAssertEqual(try Data(contentsOf: output), wanted, "\(name): line ends or encoding changed")
+        }
+    }
+
+    func testNoMatchIsReported() async throws {
+        let database = try file("db.smi", "c1ccccc1 benzene\nCCO ethanol\n")
+        do {
+            _ = try await MultiSubstructure.run(options(patterns: try file("p.txt", patternText),
+                                                         database: database, sdf: false, output: nil))
+            XCTFail("expected an error")
+        } catch let error as MultiSubstructure.SubstructureError {
+            XCTAssertEqual(error.errorDescription, MultiSubstructure.SubstructureError.noHits.errorDescription)
+        }
+    }
+
+    func testCancellationStopsTheSearch() async throws {
+        let database = try file("db.smi", smilesText)
+        do {
+            _ = try await MultiSubstructure.run(options(patterns: try file("p.txt", patternText),
+                                                         database: database, sdf: false, output: nil),
+                                                 isCancelled: { true })
+            XCTFail("expected cancellation")
+        } catch is CancellationError {
+        } catch let error as MultiSubstructure.SubstructureError {
+            XCTAssertEqual(error.errorDescription, MultiSubstructure.SubstructureError.noHits.errorDescription)
+        }
     }
 }

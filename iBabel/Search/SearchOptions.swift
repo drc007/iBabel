@@ -16,12 +16,17 @@ struct SearchOptions: Equatable {
         case similarityThreshold = "Similarity ≥ Tanimoto"
         case similarityTop = "Most similar N"
         case multi = "Multi-structure similarity"
+        case multiSubstructure = "Multi-substructure"
         var id: String { rawValue }
         var isSimilarity: Bool { self == .similarityThreshold || self == .similarityTop || self == .multi }
         /// Searches that need a fastsearch index.
         var needsIndex: Bool { isSimilarity || self == .exact }
-        /// Searched by iBabel itself, not by an obabel command line.
-        var isMulti: Bool { self == .multi }
+        /// Searched by iBabel itself, not by a single obabel command line.
+        var isMulti: Bool { self == .multi || self == .multiSubstructure }
+        /// Searches that take a file of queries rather than one typed query.
+        var usesQueryFile: Bool { isMulti }
+        /// Every pattern of a query file, searched for in one pass over the database.
+        var isMultiSubstructure: Bool { self == .multiSubstructure }
         /// ECFP2 suits similarity; FP2 screens substructures better.
         var defaultFingerprint: String { isSimilarity ? "ECFP2" : "FP2" }
     }
@@ -54,9 +59,9 @@ struct SearchOptions: Equatable {
             case .badThreshold: return "Enter a Tanimoto threshold between 0 and 1, e.g. 0.7."
             case .badTopN: return "Enter how many of the most similar molecules to return."
             case .needsIndex: return "This search needs a fastsearch index."
-            case .noQueryFile: return "Choose the file of query structures (SD, SMILES or CSV)."
+            case .noQueryFile: return "Choose the file of queries: structures (SD, SMILES or CSV), or SMARTS patterns with their descriptions."
             case .badMaxPerQuery: return "“Max per query” must be a whole number above 0, or empty for no limit."
-            case .notACommand: return "A multi-structure search is run by iBabel, not by an obabel command."
+            case .notACommand: return "A multi-structure search is run by iBabel, not by a single obabel command."
             }
         }
     }
@@ -97,7 +102,7 @@ struct SearchOptions: Equatable {
         case .similarityTop:
             guard let n = Int(topN), n > 0 else { throw BuildError.badTopN }
             a += ["-s", q, "-at\(n)"]
-        case .multi: throw BuildError.notACommand
+        case .multi, .multiSubstructure: throw BuildError.notACommand
         }
         if indexed {
             if kind.isSimilarity && (tanimotoInTitle ?? addTanimotoToTitle) { a.append("-aa") }
@@ -119,6 +124,14 @@ struct SearchOptions: Equatable {
     /// exactly as the database's were.
     func queryIndexArguments(queryPath: String, indexPath: String) -> [String] {
         [queryPath, "-ofs", "-O", indexPath, "-xf" + fingerprint]
+    }
+
+    /// The query file of a multi-substructure search.
+    func substructureSettings() throws -> URL {
+        let path = queryFile.trimmingCharacters(in: .whitespaces)
+        guard !path.isEmpty else { throw BuildError.noQueryFile }
+        guard !databasePath.isEmpty else { throw BuildError.noDatabase }
+        return URL(fileURLWithPath: path)
     }
 
     /// The checked settings of a multi-structure search.

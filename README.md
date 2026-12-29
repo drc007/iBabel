@@ -3,8 +3,9 @@
 A macOS GUI for [Open Babel](https://openbabel.org) — file conversion, searching, tools,
 a molecule viewer and online look-ups (PubChem, CIR, ChEMBL, UniChem, RCSB PDB).
 
-**New:** multi-structure similarity search — search with every molecule of an SD, SMILES or CSV
-file at once, with the matching query names and Tanimoto scores added to the results.
+**New:** multi-structure similarity and multi-substructure searches — search with every molecule of
+an SD, SMILES or CSV file, or every SMARTS pattern of a list, at once, with the matching query names
+and scores, or the matched pattern descriptions, added to the results.
 
 **New in 6.1:** SD data fields as columns in the Viewer, and SD field rename in File utilities.
 See [What's new in 6.1](https://drc007.github.io/iBabel/site/whats-new-6.1.html), the
@@ -25,15 +26,32 @@ files with accented characters. Download the app from the
 | Tab | What it does |
 |---|---|
 | **Convert** | Any obabel conversion. Formats come from the Open Babel 3 format list (alphabetical, with descriptions, including 3.2's new `cjson` and `ket`); per-format read/write options are read live from `obabel -H<format>`. Options are grouped as General, Titles & properties, and Structure processing. The exact command line is shown and can be edited and re-run. |
-| **Search** | Substructure, exact and similarity searches, with a choice of fingerprint (ECFP2 by default for similarity, FP2 for substructure; FP3, FP4, MACCS and ECFP0–10 also available). **Multi-structure similarity** searches with every molecule of a query file (SD, SMILES or CSV) at once, natively and on all cores, writing each hit once with the query it matched best, that score, and every match it made (see the timings below). Fastsearch indexes are built per fingerprint (`<file>.<FP>.fs`) and reused. *Names only* returns just the molecule names. Queries can be drawn in **Ketcher**, which opens in a sheet only while drawing. *Browse file* lists the whole file (up to 100,000 records) in the results table before a search. |
+| **Search** | Substructure, exact and similarity searches, with a choice of fingerprint (ECFP2 by default for similarity, FP2 for substructure; FP3, FP4, MACCS and ECFP0–10 also available). **Multi-structure similarity** searches with every molecule of a query file (SD, SMILES or CSV) at once, natively and on all cores, writing each hit once with the query it matched best, that score, and every match it made (see the timings below). **Multi-substructure** does the same with a file of SMARTS patterns and their descriptions, writing each hit once with the descriptions of every pattern it contains. Fastsearch indexes are built per fingerprint (`<file>.<FP>.fs`) and reused. *Names only* returns just the molecule names. Queries can be drawn in **Ketcher**, which opens in a sheet only while drawing. *Browse file* lists the whole file (up to 100,000 records) in the results table before a search. |
 | **Tools** | obabel operations replacing the old standalone programs: `--gen3d`, `--conformer`, `--confab`, `--minimize`, `--energy`, `--align`. Also obprop, obrms, obrotate, obspectrophore (with similarity ranking), obsym, obtautomer, obthermo and obprobe, plus fast native file utilities (count, head, list and rename SD fields, split) and random selection of N molecules, optionally within an MW and logP range (file fields or values calculated by Open Babel), with an estimated time left and Cancel, and duplicate checking by InChIKey (from a field or calculated in parallel), marking each record and optionally removing repeats, and stripping salts and solvents to the parent molecule (ChEMBL Structure Pipeline lists, exact whole-fragment matches, then neutralising; the lists are editable files in ~/Library/Application Support/iBabel), and validating and standardising structures as the ChEMBL Structure Pipeline (MolVS's successor) does: penalty scores, a rejects file, the ChEMBL normalisation and uncharging rules and an optional parent, written natively without RDKit. |
 | **Viewer** | Browse records with a live count (“Showing N of M records”) that updates after filter and remove. 2D/3D display, SMARTS and property filters, SD data fields as movable, sortable columns, export, and editing in Ketcher. |
 | **Seeker** | PubChem, CIR, ChEMBL, UniChem (v1 API) and RCSB PDB (Search API v2 + Data API), with an in-app 3D viewer, plus 2D ligands and binding-site close-ups for PDB entries. |
 
-## Multi-structure similarity: timings
+## Multi-structure searches: timings
 
-Measured on an M-series Mac (24 cores, 192 GB) with Open Babel 3.2.1, searching with the same
-100 query structures each time. "Launch → results" is the whole run: starting the app, reading the
+### Multi-substructure
+
+Measured on an M-series Mac (24 cores, 192 GB) with Open Babel 3.2.1, with the 25 reactive-group
+SMARTS of a typical filter list. No index is involved: the database is parsed once, in parallel
+batches, with all the patterns combined into one recursive SMARTS, and only the molecules that pass
+that screen are tested against each pattern to say which ones they contain.
+
+| Database | Records | Patterns | Hits | Search | Write | Launch → results |
+|---|---:|---:|---:|---:|---:|---:|
+| ZINC sample | 149,396 | 25 | 9,261 | 26 s | <0.05 s | 29 s |
+| Supplier screening catalogue | 4,824,879 | 25 | 87,380 | 8 min 31 s | 0.9 s | — |
+
+One `obabel -s` run over the 149,396-molecule file takes 26 seconds, so searching the 25 patterns
+one at a time would take about 11 minutes there, and some six hours over the 4.8 million-molecule
+catalogue. The hits are identical to `obabel`'s, checked pattern by pattern on both files.
+
+### Multi-structure similarity
+
+Measured on the same machine, searching with the same 100 query structures each time. "Launch → results" is the whole run: starting the app, reading the
 index, fingerprinting the queries, comparing and writing the hits.
 
 | Database | Records | File | Threshold | Hits | Compare | Write | Launch → results |
