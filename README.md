@@ -3,6 +3,9 @@
 A macOS GUI for [Open Babel](https://openbabel.org) — file conversion, searching, tools,
 a molecule viewer and online look-ups (PubChem, CIR, ChEMBL, UniChem, RCSB PDB).
 
+**New:** multi-structure similarity search — search with every molecule of an SD, SMILES or CSV
+file at once, with the matching query names and Tanimoto scores added to the results.
+
 **New in 6.1:** SD data fields as columns in the Viewer, and SD field rename in File utilities.
 See [What's new in 6.1](https://drc007.github.io/iBabel/site/whats-new-6.1.html), the
 [full guide](https://drc007.github.io/iBabel/), [CHANGES.md](CHANGES.md) and the
@@ -22,10 +25,50 @@ files with accented characters. Download the app from the
 | Tab | What it does |
 |---|---|
 | **Convert** | Any obabel conversion. Formats come from the Open Babel 3 format list (alphabetical, with descriptions, including 3.2's new `cjson` and `ket`); per-format read/write options are read live from `obabel -H<format>`. Options are grouped as General, Titles & properties, and Structure processing. The exact command line is shown and can be edited and re-run. |
-| **Search** | Substructure, exact and similarity searches, with a choice of fingerprint (FP2, FP3, FP4, MACCS, ECFP0–10). Fastsearch indexes are built per fingerprint (`<file>.<FP>.fs`) and reused. *Names only* returns just the molecule names. Queries can be drawn in **Ketcher**, which opens in a sheet only while drawing. *Browse file* lists the whole file (up to 100,000 records) in the results table before a search. |
+| **Search** | Substructure, exact and similarity searches, with a choice of fingerprint (ECFP2 by default for similarity, FP2 for substructure; FP3, FP4, MACCS and ECFP0–10 also available). **Multi-structure similarity** searches with every molecule of a query file (SD, SMILES or CSV) at once, natively and on all cores, writing each hit once with the query it matched best, that score, and every match it made (see the timings below). Fastsearch indexes are built per fingerprint (`<file>.<FP>.fs`) and reused. *Names only* returns just the molecule names. Queries can be drawn in **Ketcher**, which opens in a sheet only while drawing. *Browse file* lists the whole file (up to 100,000 records) in the results table before a search. |
 | **Tools** | obabel operations replacing the old standalone programs: `--gen3d`, `--conformer`, `--confab`, `--minimize`, `--energy`, `--align`. Also obprop, obrms, obrotate, obspectrophore (with similarity ranking), obsym, obtautomer, obthermo and obprobe, plus fast native file utilities (count, head, list and rename SD fields, split) and random selection of N molecules, optionally within an MW and logP range (file fields or values calculated by Open Babel), with an estimated time left and Cancel, and duplicate checking by InChIKey (from a field or calculated in parallel), marking each record and optionally removing repeats, and stripping salts and solvents to the parent molecule (ChEMBL Structure Pipeline lists, exact whole-fragment matches, then neutralising; the lists are editable files in ~/Library/Application Support/iBabel), and validating and standardising structures as the ChEMBL Structure Pipeline (MolVS's successor) does: penalty scores, a rejects file, the ChEMBL normalisation and uncharging rules and an optional parent, written natively without RDKit. |
 | **Viewer** | Browse records with a live count (“Showing N of M records”) that updates after filter and remove. 2D/3D display, SMARTS and property filters, SD data fields as movable, sortable columns, export, and editing in Ketcher. |
 | **Seeker** | PubChem, CIR, ChEMBL, UniChem (v1 API) and RCSB PDB (Search API v2 + Data API), with an in-app 3D viewer, plus 2D ligands and binding-site close-ups for PDB entries. |
+
+## Multi-structure similarity: timings
+
+Measured on an M-series Mac (24 cores, 192 GB) with Open Babel 3.2.1, searching with the same
+100 query structures each time. "Launch → results" is the whole run: starting the app, reading the
+index, fingerprinting the queries, comparing and writing the hits.
+
+| Database | Records | File | Threshold | Hits | Compare | Write | Launch → results |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| ZINC subset | 20,000 | 76 MB | 0.6 | 160 | <0.05 s | <0.05 s | — |
+| ZINC sample | 149,396 | 565 MB | 0.7 | 664 | 0.1 s | <0.05 s | 3.3 s |
+| ZINC sample | 149,396 | 565 MB | 0.5 | 10,032 | 0.1 s | 0.3 s | — |
+| ZINC sample, max 3 per query | 149,396 | 565 MB | 0.5 | 300 | 0.1 s | <0.05 s | — |
+| SMILES file | 5,000 | 1 MB | 0.6 | 42 | <0.05 s | <0.05 s | — |
+| Supplier screening catalogue | 4,824,879 | 13.8 GB | 0.7 | 1,872 | 2.1 s | 0.1 s | 7.8 s |
+
+The threshold hardly changes the comparison time; it only changes how many hits are written.
+
+A fastsearch index is built once per file and fingerprint and reused until the file changes:
+
+| Database | Records | Index build | Index size | Peak memory (obabel) |
+|---|---:|---:|---:|---:|
+| ZINC sample | 149,396 | 31 s | 78 MB | ~0.1 GB |
+| Supplier screening catalogue | 4,824,879 | 13 min 32 s | 2.5 GB | 2.5 GB |
+
+Reading the fingerprints out of the index and comparing them in iBabel, rather than running
+`obabel` once per query, is what makes a whole query file practical:
+
+| Database | `obabel`, one query | × 100 queries | iBabel, 100 queries at once |
+|---|---:|---:|---:|
+| 149,396 molecules | 0.18 s | ~18 s | 0.1 s |
+| 4,824,879 molecules | 0.92 s | ~92 s | 2.1 s |
+
+Both sets of figures were taken with the index already in the file cache; the first search after a
+restart also has to read the index from disk (up to a minute for a 2.5 GB index). Times are from a
+Release build — the comparison loop is hundreds of times slower in a Debug build.
+
+Every hit above the threshold is identical to Open Babel's own `-at` fastsearch, checked query by
+query on both the 149,396- and the 4,824,879-molecule file. A molecule whose score is exactly the
+threshold is kept by iBabel, where `-at` drops it.
 
 ## Project layout
 

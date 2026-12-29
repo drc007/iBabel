@@ -1,3 +1,16 @@
+# Unreleased
+
+- **Multi-structure similarity search** (Search ▸ Multi-structure similarity): searches with every
+  molecule of a query file (SD, SMILES or CSV) at once. Each molecule that reaches the Tanimoto
+  threshold is listed and saved once, with the name of the query it matched best, that score, how
+  many queries it matched, and the full list of names and scores. An optional “Max per query” keeps
+  only the best N hits of each query. iBabel reads the fingerprints from the fastsearch index and
+  compares them itself on all cores: 100 queries against 150,000 molecules take about a tenth of a
+  second once the index is built; 4.8 million take about two. A molecule whose score is exactly the
+  threshold counts as a hit, where Open Babel's own `-at` search drops it.
+- **ECFP2 is now the default fingerprint** for similarity searching; substructure searches still
+  start with FP2, and the fingerprint follows the search type until you pick one yourself.
+
 # Changes in iBabel 6.1.1 (December 2026)
 
 - **Windows files:** SD and SMILES files with CRLF line ends now give the same results as other

@@ -14,6 +14,9 @@ struct SearchHit: Identifiable, Hashable {
     let smiles: String
     let title: String
     var similarity: Double? = nil
+    /// Multi-structure searches: the query this record matched best, and how many it matched.
+    var queryName = ""
+    var queriesMatched = 0
 
     var similarityText: String { similarity.map { String(format: "%.3f", $0) } ?? "" }
     /// For sorting: results without a score sort last.
@@ -31,6 +34,7 @@ final class SearchViewModel: TaskViewModel {
     @Published var names: [SearchHit] = []          // names-only results (smiles empty)
     @Published var sortOrder = [KeyPathComparator(\SearchHit.rank)]
     @Published var lastSearchWasSimilarity = false
+    @Published var lastSearchWasMulti = false
     @Published var selectedHit: SearchHit.ID?
     @Published var depictionHTML = MoleculeHTML.message("Select a result to see its structure")
     @Published var indexInfo = ""
@@ -47,6 +51,16 @@ final class SearchViewModel: TaskViewModel {
         super.init()
         // Re-render this tab when the editor becomes ready.
         forward = ketcher.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    }
+
+    /// ECFP2 for similarity, FP2 for substructure, until the user picks a fingerprint.
+    func searchKindChanged() {
+        guard !options.fingerprintChosen else { return }
+        let wanted = options.kind.defaultFingerprint
+        if options.fingerprint != wanted, fingerprints.isEmpty || fingerprints.contains(where: { $0.id == wanted }) {
+            options.fingerprint = wanted
+        }
+        refreshIndexInfo()
     }
 
     func load() async {
@@ -125,8 +139,9 @@ final class SearchViewModel: TaskViewModel {
 
     func search() {
         guard Alerts.requireObabel() else { return }
+        if options.kind.isMulti { multiSearch(); return }
         hits = []; names = []; selectedHit = nil
-        browsing = false
+        browsing = false; lastSearchWasMulti = false
         resultsAreNames = options.namesOnly
         let opts = options
         let out = outputPath.trimmingCharacters(in: .whitespaces)
@@ -190,6 +205,113 @@ final class SearchViewModel: TaskViewModel {
         }
     }
 
+    // MARK: Multi-structure similarity
+
+    /// Searches with every molecule of a query file at once: iBabel reads the fingerprints from the
+    /// fastsearch indexes and compares them itself, on all cores, instead of running obabel once
+    /// per query.
+    func multiSearch() {
+        hits = []; names = []; selectedHit = nil
+        browsing = false; resultsAreNames = false
+        lastSearchWasSimilarity = true; lastSearchWasMulti = true
+        let opts = options
+        let out = outputPath.trimmingCharacters(in: .whitespaces)
+        perform("Searching") {
+            let (queryFile, threshold, cap) = try opts.multiSettings()
+            let dbURL = URL(fileURLWithPath: opts.databasePath)
+
+            // The fingerprint index of the database, built if it isn't there yet.
+            var indexURL = dbURL
+            if !opts.databaseIsIndex {
+                let idx = FastSearchIndex.defaultIndexURL(for: dbURL, fingerprint: opts.fingerprint)
+                if FileManager.default.fileExists(atPath: idx.path),
+                   FastSearchIndex.isCurrent(idx, for: dbURL),
+                   FastSearchIndex.fingerprint(of: idx) == opts.fingerprint {
+                    indexURL = idx
+                } else {
+                    indexURL = try await self.buildIndex(for: dbURL)
+                }
+            }
+            let index = try FingerprintIndex(url: indexURL)
+            // A chosen .fs index names the file it was built from, beside it unless it gives a path.
+            let named = index.dataFileName
+            let dataURL = !opts.databaseIsIndex ? dbURL
+                : (named.hasPrefix("/") ? URL(fileURLWithPath: named)
+                                        : indexURL.deletingLastPathComponent().appendingPathComponent(named))
+            let ext = dataURL.pathExtension.lowercased()
+            let sdf = ["sdf", "sd", "mol", "mdl"].contains(ext)
+            guard sdf || ["smi", "ism", "can", "smiles", "txt"].contains(ext) else {
+                throw MultiSimilarity.MultiError.unsupportedDatabase(dataURL.lastPathComponent)
+            }
+
+            // The queries, fingerprinted the same way as the database.
+            self.status = "Fingerprinting the queries…"
+            let readable = try MultiSimilarity.readableQueryFile(queryFile)
+            let queryIndex = TempFiles.url(readable.deletingPathExtension().lastPathComponent
+                                           + "." + opts.fingerprint + ".fs")
+            try? FileManager.default.removeItem(at: queryIndex)
+            try await self.runLogged(opts.queryIndexArguments(queryPath: readable.path, indexPath: queryIndex.path))
+
+            let o = MultiSimilarity.Options(queryFile: readable, queryIndex: queryIndex,
+                                            database: dataURL, databaseIndex: indexURL, sdf: sdf,
+                                            threshold: threshold, maxPerQuery: cap,
+                                            output: out.isEmpty ? nil : URL(fileURLWithPath: out),
+                                            previewLimit: Self.previewLimit)
+            self.status = "Comparing…"
+            let stop = RandomSelection.CancelFlag()
+            let finished = RandomSelection.CancelFlag()        // stops late progress overwriting the result
+            let report = Throttle { f in
+                Task { @MainActor in
+                    guard !finished.isSet else { return }
+                    self.status = "Comparing… \(Int(f * 100))%"
+                }
+            }
+            let outcome: MultiSimilarity.Outcome
+            do {
+                outcome = try await withTaskCancellationHandler {
+                    try await Task.detached(priority: .userInitiated) {
+                        try MultiSimilarity.run(o, isCancelled: { stop.isSet }, progress: { report.report($0) })
+                    }.value
+                } onCancel: { stop.set() }
+            } catch {
+                finished.set()
+                throw error
+            }
+            finished.set()
+            try Task.checkCancellation()
+
+            self.appendLog("\(outcome.queries) queries × \(outcome.databaseRecords) records: "
+                           + "\(outcome.pairs) matches in \(outcome.hits.count) molecules, "
+                           + String(format: "compared in %.1f s, written in %.1f s",
+                                    outcome.compareSeconds, outcome.writeSeconds))
+            if let output = o.output { self.appendLog("Saved \(outcome.written) hits to \(output.path)") }
+            self.hits = try await self.previewRows(outcome)
+            self.sortOrder = [KeyPathComparator(\SearchHit.rank)]
+            let n = outcome.hits.count
+            self.status = "\(n) molecule\(n == 1 ? "" : "s") matched \(outcome.queries) "
+                + "quer\(outcome.queries == 1 ? "y" : "ies")"
+                + (n > Self.previewLimit ? " (showing the first \(Self.previewLimit))" : "")
+        }
+    }
+
+    /// Table rows for the first hits: titles and scores from the search, SMILES from obabel.
+    private func previewRows(_ outcome: MultiSimilarity.Outcome) async throws -> [SearchHit] {
+        let shown = outcome.previewHits
+        var smiles = [String](repeating: "", count: shown.count)
+        if let preview = outcome.previewFile {
+            let result = try await OpenBabel.run([preview.path, "-osmi", "-l", "\(shown.count)"])
+            for (i, line) in result.output.split(separator: "\n").prefix(shown.count).enumerated() {
+                smiles[i] = String(line.split(separator: "\t").first ?? "")
+            }
+        }
+        return shown.enumerated().map { i, hit in
+            // Some catalogues leave the title line empty and keep the name in a field.
+            let title = hit.title.isEmpty ? "record \(hit.record + 1)" : hit.title
+            return SearchHit(id: i, smiles: smiles[i], title: title, similarity: hit.best.score,
+                             queryName: hit.best.query, queriesMatched: hit.matches.count)
+        }
+    }
+
     // MARK: Browse
 
     /// Loads the file to be searched into the results table so it can be looked through first.
@@ -201,7 +323,7 @@ final class SearchViewModel: TaskViewModel {
         let url = URL(fileURLWithPath: path)
         let format = options.databaseFormat
         hits = []; names = []; selectedHit = nil
-        browsing = true; resultsAreNames = false; lastSearchWasSimilarity = false
+        browsing = true; resultsAreNames = false; lastSearchWasSimilarity = false; lastSearchWasMulti = false
         perform("Reading \(url.lastPathComponent)") {
             let limit = Self.browseLimit
             let index = RecordIndex(url: url, format: format)
@@ -293,6 +415,25 @@ final class SearchViewModel: TaskViewModel {
     }
 
     #if DEBUG
+    /// IBABEL_MULTI="<query file>|<database>|<threshold>[|<max per query>][|<output>]" runs a
+    /// multi-structure search at launch (for snapshots and checks).
+    func debugMultiSearch() async {
+        let parts = (ProcessInfo.processInfo.environment["IBABEL_MULTI"] ?? "").components(separatedBy: "|")
+        guard parts.count >= 3 else { return }
+        options.kind = .multi
+        options.queryFile = parts[0]
+        options.databasePath = parts[1]
+        options.tanimoto = parts[2]
+        if parts.count > 3 { options.maxPerQuery = parts[3] }
+        if parts.count > 4 { outputPath = parts[4] }
+        refreshIndexInfo()
+        search()
+        while isRunning { try? await Task.sleep(nanoseconds: 200_000_000) }
+        if let first = hits.first { selectedHit = first.id; showSelected() }
+        NSLog("[MultiTest] hits=%d status=%@ first=%@/%@", hits.count, status,
+              hits.first?.queryName ?? "-", hits.first?.similarityText ?? "-")
+    }
+
     /// IBABEL_SEARCH="<file>|<query>" searches at launch, then sends result 2 to Ketcher
     /// and logs what the editor holds (for snapshot checks).
     func debugSearch() async {
@@ -331,7 +472,8 @@ final class SearchViewModel: TaskViewModel {
     func copyResults() {
         let rows = resultsAreNames ? sortedNames : sortedHits
         let text = rows.map { hit in
-            ([resultsAreNames ? nil : hit.smiles, hit.title, lastSearchWasSimilarity ? hit.similarityText : nil]
+            ([resultsAreNames ? nil : hit.smiles, hit.title, lastSearchWasMulti ? hit.queryName : nil,
+              lastSearchWasSimilarity ? hit.similarityText : nil]
                 .compactMap { $0 }).joined(separator: "\t")
         }.joined(separator: "\n")
         NSPasteboard.general.clearContents()
@@ -356,6 +498,7 @@ struct SearchView: View {
         .task { await model.load() }
         #if DEBUG
         .task { await model.debugSearch() }
+        .task { await model.debugMultiSearch() }
         #endif
     }
 
@@ -383,13 +526,21 @@ struct SearchView: View {
 
     private var searchForm: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Query").frame(width: 90, alignment: .trailing)
-                TextField("SMILES, SMARTS or path to a query file", text: $model.options.query)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(.body, design: .monospaced))
-                Button("Draw / edit query…") { model.editQuery() }
-                    .help("Open the Ketcher editor with the current query")
+            if model.options.kind.isMulti {
+                HStack {
+                    FileField(label: "Query file", path: $model.options.queryFile)
+                    Text("SD, SMILES or CSV — every molecule in it is searched for")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+            } else {
+                HStack {
+                    Text("Query").frame(width: 90, alignment: .trailing)
+                    TextField("SMILES, SMARTS or path to a query file", text: $model.options.query)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(.body, design: .monospaced))
+                    Button("Draw / edit query…") { model.editQuery() }
+                        .help("Open the Ketcher editor with the current query")
+                }
             }
             HStack {
                 FileField(label: "Search in", path: $model.options.databasePath) { _ in model.refreshIndexInfo() }
@@ -400,12 +551,20 @@ struct SearchView: View {
                 Text("Search").frame(width: 90, alignment: .trailing)
                 Picker("", selection: $model.options.kind) {
                     ForEach(SearchOptions.Kind.allCases) { Text($0.rawValue).tag($0) }
-                }.labelsHidden().frame(width: 220)
+                }
+                .labelsHidden().frame(width: 220)
+                .onChange(of: model.options.kind) { _ in model.searchKindChanged() }
                 switch model.options.kind {
                 case .similarityThreshold:
                     TextField("0.7", text: $model.options.tanimoto).frame(width: 60)
                 case .similarityTop:
                     TextField("20", text: $model.options.topN).frame(width: 60)
+                case .multi:
+                    TextField("0.7", text: $model.options.tanimoto).frame(width: 60)
+                        .help("Keep every molecule whose Tanimoto coefficient reaches this")
+                    Text("Max per query")
+                    TextField("all", text: $model.options.maxPerQuery).frame(width: 50)
+                        .help("Keep at most this many hits for each query structure, best first. Empty keeps them all.")
                 default: EmptyView()
                 }
                 Text("Fingerprint").padding(.leading, 12)
@@ -416,7 +575,10 @@ struct SearchView: View {
                 }
                 .labelsHidden().frame(width: 300)
                 .disabled(model.options.databaseIsIndex)
-                .onChange(of: model.options.fingerprint) { _ in model.refreshIndexInfo() }
+                .onChange(of: model.options.fingerprint) { _ in
+                    model.options.fingerprintChosen = true
+                    model.refreshIndexInfo()
+                }
                 Button("Build index") { model.buildIndexNow() }
                     .disabled(model.options.databasePath.isEmpty || model.options.databaseIsIndex || model.isRunning)
                 Spacer()
@@ -424,8 +586,9 @@ struct SearchView: View {
             HStack {
                 Text("").frame(width: 90)
                 Toggle("Names only", isOn: $model.options.namesOnly).help("Return just the molecule names (-otxt)")
+                    .disabled(model.options.kind.isMulti)
                 Toggle("Tanimoto in saved titles", isOn: $model.options.addTanimotoToTitle).help("Also append the Tanimoto score to each title in the saved hits file (-aa). The results table always shows it in its own column.")
-                    .disabled(!model.options.kind.isSimilarity)
+                    .disabled(!model.options.kind.isSimilarity || model.options.kind.isMulti)
                 Text("Max candidates")
                 TextField("4000", text: $model.options.maxCandidates).frame(width: 60)
                 Spacer()
@@ -475,6 +638,24 @@ struct SearchView: View {
                         TableColumn("Similarity", value: \.similaritySort) { Text($0.similarityText).monospacedDigit() }
                             .width(min: 60, ideal: 80, max: 100)
                     }
+                } else if model.lastSearchWasMulti {
+                    Table(model.sortedHits, selection: $model.selectedHit, sortOrder: $model.sortOrder) {
+                        TableColumn("#", value: \.rank) { Text("\($0.rank)").foregroundStyle(.secondary) }.width(40)
+                        TableColumn("Title", value: \.title).width(min: 80, ideal: 140)
+                        TableColumn("Query", value: \.queryName) { hit in
+                            Text(hit.queryName + (hit.queriesMatched > 1 ? "  +\(hit.queriesMatched - 1)" : ""))
+                                .help(hit.queriesMatched > 1
+                                      ? "The best of \(hit.queriesMatched) query structures this molecule matched"
+                                      : hit.queryName)
+                        }
+                        .width(min: 80, ideal: 160, max: 320)
+                        TableColumn("Similarity", value: \.similaritySort) { Text($0.similarityText).monospacedDigit() }
+                            .width(min: 60, ideal: 80, max: 100)
+                        TableColumn("SMILES", value: \.smiles) { SmilesCell(smiles: $0.smiles) }.width(min: 240, ideal: 600)
+                    }
+                    .horizontalScrollBar()
+                    .onChange(of: model.selectedHit) { _ in model.showSelected() }
+                    .hitActions(model)
                 } else {
                     Table(model.sortedHits, selection: $model.selectedHit, sortOrder: $model.sortOrder) {
                         TableColumn("#", value: \.rank) { Text("\($0.rank)").foregroundStyle(.secondary) }.width(40)
@@ -485,23 +666,30 @@ struct SearchView: View {
                     }
                     .horizontalScrollBar()
                     .onChange(of: model.selectedHit) { _ in model.showSelected() }
-                    .contextMenu(forSelectionType: SearchHit.ID.self) { ids in
-                        Button("Edit in Ketcher") { model.editHitInKetcher(ids.first) }
-                            .disabled(ids.isEmpty)
-                        Button("Copy SMILES") {
-                            let text = model.hits.filter { ids.contains($0.id) }.map(\.smiles).joined(separator: "\n")
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(text, forType: .string)
-                        }
-                    } primaryAction: { ids in
-                        model.editHitInKetcher(ids.first)
-                    }
+                    .hitActions(model)
                 }
             }
             .frame(minWidth: 420, idealWidth: 760, maxWidth: .infinity)
             HTMLView(html: model.depictionHTML).frame(minWidth: 240, idealWidth: 300, maxWidth: 380, minHeight: 180)
         }
         .frame(minHeight: 260, maxHeight: .infinity)
+    }
+}
+
+private extension View {
+    /// The context menu and double-click action shared by the result tables.
+    func hitActions(_ model: SearchViewModel) -> some View {
+        contextMenu(forSelectionType: SearchHit.ID.self) { ids in
+            Button("Edit in Ketcher") { model.editHitInKetcher(ids.first) }
+                .disabled(ids.isEmpty)
+            Button("Copy SMILES") {
+                let text = model.hits.filter { ids.contains($0.id) }.map(\.smiles).joined(separator: "\n")
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
+        } primaryAction: { ids in
+            model.editHitInKetcher(ids.first)
+        }
     }
 }
 

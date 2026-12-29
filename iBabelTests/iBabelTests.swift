@@ -1646,3 +1646,278 @@ final class FileVariantTests: XCTestCase {
         }
     }
 }
+
+// MARK: - Multi-structure similarity
+
+/// The native fingerprint engine: the .fs layout it reads, the scores it gives (checked against
+/// Open Babel's own fastsearch) and the files it writes.
+final class MultiSimilarityTests: XCTestCase {
+    private var dir: URL!
+    private var obabel: URL!
+
+    /// Ten small molecules, some close relatives of the first two.
+    private let molecules = [
+        ("CC(=O)Oc1ccccc1C(=O)O", "aspirin"), ("CC(=O)Oc1ccccc1C(=O)OC", "aspirin-methyl"),
+        ("OC(=O)c1ccccc1O", "salicylic"), ("CN1C=NC2=C1C(=O)N(C)C(=O)N2C", "caffeine"),
+        ("CN1C=NC2=C1C(=O)NC(=O)N2C", "theophylline"), ("c1ccccc1", "benzene"),
+        ("c1ccccc1C", "toluene"), ("CCO", "ethanol"), ("CCCO", "propanol"),
+        ("CC(=O)Oc1ccccc1C(=O)OCC", "aspirin-ethyl"),
+    ]
+    private var smilesText: String { molecules.map { "\($0.0) \($0.1)\n" }.joined() }
+
+    override func setUp() async throws {
+        guard let url = OpenBabel.obabelURL else { throw XCTSkip("obabel not installed") }
+        obabel = url
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("ibabel-multi-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    override func tearDown() { if let dir { try? FileManager.default.removeItem(at: dir) } }
+
+    private func file(_ name: String, _ text: String) throws -> URL {
+        let url = dir.appendingPathComponent(name)
+        try Data(text.utf8).write(to: url)
+        return url
+    }
+
+    @discardableResult
+    private func index(_ input: URL, fingerprint: String = "ECFP2") async throws -> URL {
+        let idx = dir.appendingPathComponent(input.deletingPathExtension().lastPathComponent + ".\(fingerprint).fs")
+        try? FileManager.default.removeItem(at: idx)
+        let r = try await ProcessRunner.run(obabel, [input.path, "-ofs", "-O", idx.path, "-xf" + fingerprint])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: idx.path),
+                      "no index: " + String(decoding: r.stderr, as: UTF8.self))
+        return idx
+    }
+
+    private func sdf(from smiles: String) async throws -> String {
+        let r = try await ProcessRunner.run(obabel, ["-ismi", "-", "-osdf", "--gen2D"], stdin: Data(smiles.utf8))
+        return String(decoding: r.stdout, as: UTF8.self)
+    }
+
+    // MARK: The index
+
+    func testIndexLayout() async throws {
+        let input = try file("db.smi", smilesText)
+        let idx = try await index(input)
+        let fs = try FingerprintIndex(url: idx)
+        XCTAssertEqual(fs.entries, molecules.count)
+        XCTAssertEqual(fs.words, 128)                       // ECFP2 is 4,096 bits
+        XCTAssertEqual(fs.fingerprintID, "ECFP2")
+        XCTAssertEqual(fs.dataFileName, "db.smi")
+        // The offsets are the start of each line of the SMILES file.
+        let lines = smilesText.split(separator: "\n", omittingEmptySubsequences: false)
+        var expected: [Int] = []
+        var at = 0
+        for line in lines.dropLast() { expected.append(at); at += line.utf8.count + 1 }
+        XCTAssertEqual(fs.offsets, expected)
+        XCTAssertEqual(fs.popcounts().count, fs.entries)
+        XCTAssertTrue(fs.popcounts().allSatisfy { $0 > 0 })
+
+        let fp2 = try await index(input, fingerprint: "FP2")
+        XCTAssertEqual(try FingerprintIndex(url: fp2).words, 32)
+    }
+
+    func testNotAnIndexIsRefused() throws {
+        let junk = try file("junk.fs", String(repeating: "not an index\n", count: 60))
+        XCTAssertThrowsError(try FingerprintIndex(url: junk))
+    }
+
+    /// The words stored in the index are the ones obabel prints with -ofpt, but in the opposite
+    /// order — which is why the query fingerprints are taken from an index too, never from this text.
+    func testTextFingerprintsMatchTheIndex() async throws {
+        let input = try file("db.smi", smilesText)
+        let fs = try FingerprintIndex(url: try await index(input))
+        let r = try await ProcessRunner.run(obabel, [input.path, "-ofpt", "-xfECFP2", "-xh"])
+        var printed: [[UInt32]] = []
+        for block in String(decoding: r.stdout, as: UTF8.self).components(separatedBy: ">").dropFirst() {
+            // The first line of a block is the name and the number of bits set.
+            let words = block.split(separator: "\n").dropFirst().joined(separator: " ")
+                .split(whereSeparator: \.isWhitespace)
+                .filter { $0.count == 8 && $0.allSatisfy(\.isHexDigit) }
+                .compactMap { UInt32($0, radix: 16) }
+            if words.count == fs.words { printed.append(words) }
+        }
+        XCTAssertEqual(printed.count, fs.entries)
+        for i in 0 ..< fs.entries {
+            XCTAssertEqual(fs.fingerprint(of: i), printed[i].reversed(), "molecule \(i)")
+        }
+    }
+
+    // MARK: Scores
+
+    /// Every score matches what obabel's own fastsearch gives for the same query.
+    func testScoresMatchOpenBabel() async throws {
+        let input = try file("db.smi", smilesText)
+        let dbIndex = try await index(input)
+        let db = try FingerprintIndex(url: dbIndex)
+        for (smiles, name) in [molecules[0], molecules[3], molecules[5]] {
+            let query = try file("q-\(name).smi", "\(smiles) \(name)\n")
+            let queries = try FingerprintIndex(url: try await index(query))
+            let hits = try FingerprintIndex.search(queries: queries, database: db, threshold: 0.3)
+            let mine = hits.map { "\(self.molecules[Int($0.record)].1) \(String(format: "%.3f", $0.score))" }
+
+            let r = try await ProcessRunner.run(obabel, [dbIndex.path, "-S", query.path, "-at0.3", "-osmi", "-aa"])
+            let theirs = String(decoding: r.stdout, as: UTF8.self).split(separator: "\n").map { line -> String in
+                let fields = line.split(whereSeparator: \.isWhitespace)
+                let score = Double(fields.last.map(String.init) ?? "") ?? 0
+                return "\(fields[fields.count - 2]) \(String(format: "%.3f", score))"
+            }
+            XCTAssertEqual(mine.sorted(), theirs.sorted(), "query \(name)")
+            XCTAssertFalse(mine.isEmpty)
+        }
+    }
+
+    func testThresholdAndCap() async throws {
+        let input = try file("db.smi", smilesText)
+        let db = try FingerprintIndex(url: try await index(input))
+        let queries = try FingerprintIndex(url: try await index(try file("q.smi", smilesText)))
+
+        let all = try FingerprintIndex.search(queries: queries, database: db, threshold: 0.2)
+        XCTAssertTrue(all.allSatisfy { $0.score >= 0.2 })
+        // Every molecule matches itself exactly.
+        for q in 0 ..< molecules.count {
+            XCTAssertEqual(all.first { $0.query == Int32(q) && $0.record == Int32(q) }?.score, 1)
+        }
+        let strict = try FingerprintIndex.search(queries: queries, database: db, threshold: 0.9)
+        XCTAssertEqual(strict.count, molecules.count)       // only the exact matches survive
+
+        let capped = try FingerprintIndex.search(queries: queries, database: db, threshold: 0.2, maxPerQuery: 2)
+        for q in 0 ..< molecules.count {
+            let kept = capped.filter { $0.query == Int32(q) }
+            XCTAssertLessThanOrEqual(kept.count, 2)
+            let best = all.filter { $0.query == Int32(q) }.map(\.score).sorted(by: >).prefix(2)
+            XCTAssertEqual(kept.map(\.score).sorted(by: >), Array(best), "query \(q)")
+        }
+    }
+
+    /// A score exactly equal to the threshold is a hit.
+    func testExactThresholdIsAHit() async throws {
+        let input = try file("db.smi", smilesText)
+        let db = try FingerprintIndex(url: try await index(input))
+        let queries = try FingerprintIndex(url: try await index(try file("q.smi", "\(molecules[0].0) \(molecules[0].1)\n")))
+        let all = try FingerprintIndex.search(queries: queries, database: db, threshold: 0.1)
+        let middle = try XCTUnwrap(all.map(\.score).filter { $0 < 1 }.max())
+        let again = try FingerprintIndex.search(queries: queries, database: db, threshold: Double(middle))
+        XCTAssertTrue(again.contains { $0.score == middle }, "the hit scoring exactly \(middle) was dropped")
+        XCTAssertEqual(again.count, all.filter { $0.score >= middle }.count)
+    }
+
+    func testCancellationStopsTheSearch() async throws {
+        let input = try file("db.smi", smilesText)
+        let db = try FingerprintIndex(url: try await index(input))
+        let queries = try FingerprintIndex(url: try await index(try file("q.smi", smilesText)))
+        XCTAssertThrowsError(try FingerprintIndex.search(queries: queries, database: db,
+                                                         threshold: 0.2, isCancelled: { true })) { error in
+            XCTAssertTrue(error is CancellationError)
+        }
+    }
+
+    // MARK: Query files
+
+    func testCSVQueriesReadLikeSMILES() async throws {
+        // The last row carries a "|r|" extension after the SMILES, as ZINC files often do.
+        let csv = try file("queries.csv", "Structure,Name\n" + molecules.prefix(2)
+            .map { "\($0.0),\($0.1)\n" }.joined() + "\(molecules[2].0) |r|,\(molecules[2].1)\n")
+        XCTAssertTrue(MultiSimilarity.isCommaSeparated(csv))
+        let converted = try MultiSimilarity.readableQueryFile(csv)
+        XCTAssertEqual(try String(contentsOf: converted, encoding: .utf8),
+                       molecules.prefix(3).map { "\($0.0)\t\($0.1)\n" }.joined())
+        // A plain SMILES file is used as it is.
+        let smi = try file("queries.smi", smilesText)
+        XCTAssertEqual(try MultiSimilarity.readableQueryFile(smi), smi)
+    }
+
+    // MARK: The whole search
+
+    private func options(queries: URL, database: URL, sdf: Bool, output: URL,
+                         threshold: Double = 0.3, cap: Int? = nil) async throws -> MultiSimilarity.Options {
+        let readable = try MultiSimilarity.readableQueryFile(queries)
+        return MultiSimilarity.Options(queryFile: readable, queryIndex: try await index(readable),
+                                       database: database, databaseIndex: try await index(database),
+                                       sdf: sdf, threshold: threshold, maxPerQuery: cap, output: output)
+    }
+
+    /// A molecule matching several queries is written once, listing them all, best first.
+    func testOneRecordPerHitWithEveryMatch() async throws {
+        let database = try file("db.sdf", try await sdf(from: smilesText))
+        let queries = try file("q.smi", "CC(=O)Oc1ccccc1C(=O)O aspirin\nOC(=O)c1ccccc1O salicylic\n")
+        let output = dir.appendingPathComponent("hits.sdf")
+        let o = try await options(queries: queries, database: database, sdf: true, output: output)
+        let outcome = try MultiSimilarity.run(o)
+
+        XCTAssertEqual(outcome.queries, 2)
+        XCTAssertEqual(outcome.databaseRecords, molecules.count)
+        XCTAssertEqual(outcome.written, outcome.hits.count)
+        let text = try String(contentsOf: output, encoding: .utf8)
+        XCTAssertEqual(text.components(separatedBy: "$$$$").count - 1, outcome.hits.count)
+
+        let aspirin = try XCTUnwrap(outcome.hits.first { $0.title == "aspirin" })
+        XCTAssertEqual(aspirin.best.query, "aspirin")
+        XCTAssertEqual(aspirin.best.score, 1, accuracy: 1e-6)
+        XCTAssertEqual(aspirin.matches.count, 2, "aspirin matches both queries")
+        XCTAssertEqual(aspirin.matches.map(\.query), ["aspirin", "salicylic"])
+        XCTAssertTrue(aspirin.matches[0].score >= aspirin.matches[1].score)
+        // One record each, however many queries matched.
+        XCTAssertEqual(Set(outcome.hits.map(\.record)).count, outcome.hits.count)
+
+        let records = text.components(separatedBy: "$$$$\n").dropLast()
+        let first = try XCTUnwrap(records.first { $0.hasPrefix("aspirin\n") })
+        XCTAssertEqual(RandomSelection.sdValue(first, field: MultiSimilarity.bestQueryField), "aspirin")
+        XCTAssertEqual(RandomSelection.sdValue(first, field: MultiSimilarity.bestScoreField), "1.000")
+        XCTAssertEqual(RandomSelection.sdValue(first, field: MultiSimilarity.countField), "2")
+        XCTAssertEqual(RandomSelection.sdValue(first, field: MultiSimilarity.allQueriesField), "aspirin,salicylic")
+        XCTAssertEqual(RandomSelection.sdValue(first, field: MultiSimilarity.allScoresField)?
+            .split(separator: ",").count, 2)
+    }
+
+    /// SMILES databases keep their line format; the query and score go into the title.
+    func testSmilesDatabaseWritesTitles() async throws {
+        let database = try file("db.smi", smilesText)
+        let queries = try file("q.csv", "Structure,Name\nCN1C=NC2=C1C(=O)N(C)C(=O)N2C,caffeine\n")
+        let output = dir.appendingPathComponent("hits.smi")
+        let outcome = try MultiSimilarity.run(try await options(queries: queries, database: database,
+                                                                sdf: false, output: output, threshold: 0.4))
+        let lines = try String(contentsOf: output, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(lines.count, outcome.hits.count)
+        XCTAssertTrue(lines.allSatisfy { $0.contains("caffeine") }, "\(lines)")
+        XCTAssertTrue(lines.contains { $0.hasSuffix("caffeine 1.000") })
+    }
+
+    /// Windows line ends and Latin-1 text survive, and the hits are the same.
+    func testWindowsAndLatin1Databases() async throws {
+        var plain = try await sdf(from: smilesText)
+        plain = plain.replacingOccurrences(of: "$$$$\n", with: "> <Note>\nUniversit\u{E9} \u{B5}M\n\n$$$$\n")
+        let queries = try file("q.smi", "CC(=O)Oc1ccccc1C(=O)O aspirin\n")
+
+        let plainFile = try file("plain.sdf", plain)
+        let plainOut = dir.appendingPathComponent("plain-hits.sdf")
+        let expected = try MultiSimilarity.run(try await options(queries: queries, database: plainFile,
+                                                                 sdf: true, output: plainOut))
+        let expectedText = try String(contentsOf: plainOut, encoding: .utf8)
+        XCTAssertTrue(expectedText.contains("Universit\u{E9} \u{B5}M"))
+
+        for (name, crlf, latin1) in [("crlf", true, false), ("latin1", false, true), ("both", true, true)] {
+            let text = crlf ? plain.replacingOccurrences(of: "\n", with: "\r\n") : plain
+            let data = try XCTUnwrap(text.data(using: latin1 ? .isoLatin1 : .utf8))
+            let input = dir.appendingPathComponent("\(name).sdf")
+            try data.write(to: input)
+            let output = dir.appendingPathComponent("\(name)-hits.sdf")
+            let outcome = try MultiSimilarity.run(try await options(queries: queries, database: input,
+                                                                     sdf: true, output: output))
+            XCTAssertEqual(outcome.hits.map(\.title), expected.hits.map(\.title), name)
+            XCTAssertEqual(outcome.hits.map { $0.best.text }, expected.hits.map { $0.best.text }, name)
+            let wantedText = crlf ? expectedText.replacingOccurrences(of: "\n", with: "\r\n") : expectedText
+            let wanted = try XCTUnwrap(wantedText.data(using: latin1 ? .isoLatin1 : .utf8))
+            XCTAssertEqual(try Data(contentsOf: output), wanted, "\(name): line ends or encoding changed")
+        }
+    }
+
+    func testNoHitsIsReported() async throws {
+        let database = try file("db.smi", smilesText)
+        let queries = try file("q.smi", "C1CC2CCC1CC2 bicyclooctane\n")
+        let output = dir.appendingPathComponent("none.smi")
+        let o = try await options(queries: queries, database: database, sdf: false, output: output, threshold: 0.95)
+        XCTAssertThrowsError(try MultiSimilarity.run(o))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+    }
+}

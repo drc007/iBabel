@@ -92,7 +92,8 @@ brew install open-babel</code></pre>
     <h2><span class="kicker">Search</span>Substructure and similarity searching</h2>
     <p>Search a structure file by substructure, exact match or similarity. Type a SMILES or SMARTS query, or click <strong>Draw / edit query…</strong> to draw it in the built-in <a href="https://lifescience.opensource.epam.com/ketcher/">Ketcher</a> editor, which runs entirely on your Mac. The editor opens in its own sheet only while you draw, so the rest of the time the results table has the room.</p>
     <ul class="features">
-      <li><strong>Choice of fingerprint</strong> for similarity: FP2, FP3, FP4, MACCS or ECFP0–ECFP10. iBabel builds a fastsearch index for each fingerprint the first time it’s needed and reuses it until the data file changes.</li>
+      <li><strong>Multi-structure similarity</strong> searches with every molecule of a query file at once — an SD, SMILES or CSV file of any size. Set a Tanimoto threshold and, if you want, a limit on the hits kept for each query. Every molecule that reaches the threshold — a score exactly equal to it counts, which Open Babel’s own <code>-at</code> search drops — is listed and saved once, with the query it matched best, that score, how many queries it matched and the full list of names and scores as SD fields (<code>Query_name</code>, <code>Tanimoto</code>, <code>Queries_matched</code>, <code>All_query_names</code>, <code>All_Tanimoto</code>). iBabel reads the fingerprints out of the fastsearch index and compares them itself on every core: 100 queries against 150,000 molecules take about a tenth of a second once the index is built, and against the 4.8 million molecules of a 13.8 GB supplier catalogue about two seconds, so the time is the one-off index build, not the search.</li>
+      <li><strong>Choice of fingerprint</strong> for similarity: FP2, FP3, FP4, MACCS or ECFP0–ECFP10. Similarity searches start with ECFP2 and substructure searches with FP2; the choice follows the search type until you pick a fingerprint yourself. iBabel builds a fastsearch index for each fingerprint the first time it’s needed and reuses it until the data file changes.</li>
       <li><strong>Similarity results</strong> show the Tanimoto coefficient in its own column. Results can be sorted by any column, and a horizontal scroll bar brings long SMILES into view.</li>
       <li><strong>Names only</strong> returns just the molecule names, for quick lists from large databases.</li>
       <li><strong>Browse file</strong> lists every record of the file to be searched (up to 100,000) in the results table, so you can look through it before searching.</li>
@@ -104,6 +105,10 @@ brew install open-babel</code></pre>
     <figure>
       <img src="images/search-similarity.png" width="1150" height="820" alt="The Search tab: a compact search form above a full-width results table with a Similarity column and the selected structure">
       <figcaption>A top-15 similarity search with the FP2 fingerprint. The Tanimoto scores have their own column, and the selected hit is drawn on the right.</figcaption>
+    </figure>
+    <figure>
+      <img src="images/search-multi.png" width="1150" height="820" alt="The Search tab set to Multi-structure similarity: a query file, a threshold of 0.6, and a results table with a Query column naming the matched query structure">
+      <figcaption>A multi-structure search: 100 query structures against 20,000 molecules at Tanimoto 0.6. Each hit names the query it matched and its score, and the same fields go into the saved file.</figcaption>
     </figure>
     <figure>
       <img src="images/search-browse.png" width="1150" height="820" alt="The Search tab after Browse file: all 559 records of the SD file listed before searching, with the substructure query highlighted in the drawing">

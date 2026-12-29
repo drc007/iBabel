@@ -283,3 +283,25 @@ struct SmilesCell: View {
             .help(smiles)
     }
 }
+
+/// Passes on a progress value at most every `interval` seconds, from any thread.
+final class Throttle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last = Date.distantPast
+    private let interval: TimeInterval
+    private let body: @Sendable (Double) -> Void
+
+    init(every interval: TimeInterval = 0.2, _ body: @escaping @Sendable (Double) -> Void) {
+        self.interval = interval
+        self.body = body
+    }
+
+    func report(_ value: Double) {
+        lock.lock()
+        let now = Date()
+        let due = now.timeIntervalSince(last) >= interval || value >= 1
+        if due { last = now }
+        lock.unlock()
+        if due { body(value) }
+    }
+}
