@@ -2056,12 +2056,12 @@ final class MultiSubstructureTests: XCTestCase {
         let database = try file("db.smi", smilesText)
         let combined = try await MultiSubstructure.run(options(patterns: try file("p.txt", patternText),
                                                                 database: database, sdf: false, output: nil))
-        XCTAssertTrue(combined.oneScreen)
+        XCTAssertEqual(combined.screens, 1)
 
         let separate = try await MultiSubstructure.run(
             options(patterns: try file("p2.txt", patternText + "OO.CC\ttwo parts\n"),
                     database: database, sdf: false, output: nil))
-        XCTAssertFalse(separate.oneScreen)
+        XCTAssertEqual(separate.screens, 2, "the two-part pattern needs a screen of its own")
         XCTAssertEqual(separate.patterns, 5)
         XCTAssertEqual(separate.hits.map(\.title), combined.hits.map(\.title))
         XCTAssertEqual(separate.hits.map(\.descriptions), combined.hits.map(\.descriptions))
@@ -2074,7 +2074,7 @@ final class MultiSubstructureTests: XCTestCase {
         let output = dir.appendingPathComponent("hits.sdf")
         let outcome = try await MultiSubstructure.run(options(patterns: try file("p.txt", patternText),
                                                               database: database, sdf: true, output: output))
-        XCTAssertTrue(outcome.oneScreen)
+        XCTAssertEqual(outcome.screens, 1)
         XCTAssertEqual(outcome.patterns, 4)
         XCTAssertEqual(outcome.databaseRecords, molecules.count)
         XCTAssertEqual(outcome.written, outcome.hits.count)
@@ -2137,6 +2137,97 @@ final class MultiSubstructureTests: XCTestCase {
             let wanted = try XCTUnwrap(wantedText.data(using: latin1 ? .isoLatin1 : .utf8))
             XCTAssertEqual(try Data(contentsOf: output), wanted, "\(name): line ends or encoding changed")
         }
+    }
+
+    // MARK: Many patterns and annotation
+
+    /// With more patterns than one SMARTS can hold, they are split into several screens, and the
+    /// patterns each molecule contains are found by halving — which must give the same answer as
+    /// searching one pattern at a time.
+    func testManyScreensFindTheSameAsOneByOne() async throws {
+        let patterns = try await MultiSubstructure.patterns(from: try file("p.txt", patternText), obabel: obabel)
+        let tiny = MultiSubstructure.screens(of: Array(patterns.indices), patterns, budget: 40)
+        XCTAssertGreaterThanOrEqual(tiny.count, 3, "a small budget gives several screens")
+        XCTAssertEqual(tiny.flatMap(\.patterns).sorted(), Array(patterns.indices))
+        let split = MultiSubstructure.screens(of: Array(patterns.indices), patterns, budget: 60)
+        XCTAssertGreaterThan(split.count, 1)
+        XCTAssertEqual(split.flatMap(\.patterns).sorted(), Array(patterns.indices))
+        XCTAssertTrue(split.allSatisfy { $0.smarts.count <= 60 || $0.patterns.count == 1 })
+
+        let database = try file("db.sdf", try await sdf(from: smilesText))
+        var o = options(patterns: try file("p2.txt", patternText), database: database, sdf: true, output: nil)
+        o.budget = 60                       // forces several screens and the halving path
+        let outcome = try await MultiSubstructure.run(o)
+        XCTAssertGreaterThan(outcome.screens, 1)
+
+        // The same file searched one pattern at a time.
+        var expected: [String: Set<String>] = [:]
+        for p in patterns {
+            let r = try await ProcessRunner.run(obabel, [database.path, "-otxt", "-s", p.smarts])
+            for title in String(decoding: r.stdout, as: UTF8.self).split(separator: "\n") {
+                expected[title.trimmingCharacters(in: .whitespaces), default: []].insert(p.description)
+            }
+        }
+        let got = Dictionary(uniqueKeysWithValues:
+            outcome.hits.map { ($0.title, Set($0.patterns.map(\.description))) })
+        XCTAssertEqual(got, expected)
+        XCTAssertFalse(expected.isEmpty)
+    }
+
+    /// Annotation writes every record, with an empty field where nothing matched.
+    func testAnnotateWritesEveryRecord() async throws {
+        let database = try file("db.sdf", try await sdf(from: smilesText))
+        let output = dir.appendingPathComponent("annotated.sdf")
+        var o = options(patterns: try file("p.txt", patternText), database: database, sdf: true, output: output)
+        o.annotate = true
+        o.field = "Filters"
+        let outcome = try await MultiSubstructure.run(o)
+        XCTAssertEqual(outcome.written, molecules.count)
+        XCTAssertEqual(outcome.databaseRecords, molecules.count)
+        XCTAssertEqual(outcome.counts["Peroxides"], 2)
+
+        let records = try String(contentsOf: output, encoding: .utf8).components(separatedBy: "$$$$\n").dropLast()
+        XCTAssertEqual(records.count, molecules.count)
+        var byTitle: [String: String] = [:]
+        for r in records {
+            byTitle[r.split(separator: "\n", maxSplits: 1)[0].trimmingCharacters(in: .whitespaces)] =
+                RandomSelection.sdValue(r, field: "Filters")
+        }
+        XCTAssertEqual(byTitle["peroxide"], "Peroxides")
+        XCTAssertEqual(byTitle["anhydride-bromide"], "Reactive alkyl halides,Acid anhydrides")
+        XCTAssertEqual(byTitle["benzene"], "", "a molecule matching nothing keeps the field, empty")
+        XCTAssertEqual(byTitle["ethanol"], "")
+        XCTAssertEqual(byTitle["caffeine"], "")
+        let text = try String(contentsOf: output, encoding: .utf8)
+        XCTAssertFalse(text.contains(MultiSubstructure.matchesField), "annotation writes one field only")
+        XCTAssertFalse(text.contains(MultiSubstructure.countField))
+    }
+
+    /// Annotating a SMILES file leaves the titles of molecules that matched nothing alone.
+    func testAnnotateSmilesFile() async throws {
+        let database = try file("db.smi", smilesText)
+        let output = dir.appendingPathComponent("annotated.smi")
+        var o = options(patterns: try file("p.txt", patternText), database: database, sdf: false, output: output)
+        o.annotate = true
+        let lines = try await { () -> [String] in
+            _ = try await MultiSubstructure.run(o)
+            return try String(contentsOf: output, encoding: .utf8).split(separator: "\n").map(String.init)
+        }()
+        XCTAssertEqual(lines.count, molecules.count)
+        XCTAssertTrue(lines.contains { $0.hasSuffix("peroxide Peroxides") })
+        XCTAssertTrue(lines.contains { $0.hasSuffix("c1ccccc1 benzene") }, "unmatched titles are untouched")
+    }
+
+    /// Annotating a file none of the patterns match still writes every record.
+    func testAnnotateWithNoMatches() async throws {
+        let database = try file("db.smi", "c1ccccc1 benzene\nCCO ethanol\n")
+        let output = dir.appendingPathComponent("none.smi")
+        var o = options(patterns: try file("p.txt", patternText), database: database, sdf: false, output: output)
+        o.annotate = true
+        let outcome = try await MultiSubstructure.run(o)
+        XCTAssertEqual(outcome.written, 2)
+        XCTAssertTrue(outcome.hits.isEmpty)
+        XCTAssertEqual(try String(contentsOf: output, encoding: .utf8), "c1ccccc1 benzene\nCCO ethanol\n")
     }
 
     func testNoMatchIsReported() async throws {

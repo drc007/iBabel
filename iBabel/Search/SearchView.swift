@@ -359,8 +359,8 @@ final class SearchViewModel: TaskViewModel {
             try Task.checkCancellation()
 
             self.appendLog("\(outcome.patterns) patterns × \(outcome.databaseRecords) records: "
-                           + "\(outcome.hits.count) molecules matched"
-                           + (outcome.oneScreen ? "" : " (searched one pattern at a time)") + ", "
+                           + "\(outcome.hits.count) molecules matched, "
+                           + (outcome.screens == 1 ? "" : "\(outcome.screens) screens, ")
                            + String(format: "in %.1f s, written in %.1f s",
                                     outcome.searchSeconds, outcome.writeSeconds))
             if let output = o.output { self.appendLog("Saved \(outcome.written) hits to \(output.path)") }

@@ -32,6 +32,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
     case duplicates = "Duplicate check"
     case stripSalts = "Strip salts and solvents"
     case standardise = "Validate and standardise"
+    case annotate = "Add filter annotation"
 
     var id: String { rawValue }
 
@@ -58,6 +59,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
         case .duplicates: return "square.on.square"
         case .stripSalts: return "drop.triangle"
         case .standardise: return "checkmark.seal"
+        case .annotate: return "tag"
         }
     }
 
@@ -82,6 +84,7 @@ enum ToolKind: String, CaseIterable, Identifiable {
         case .duplicates: return "Find duplicate structures by InChIKey, mark them in a new duplicate field, and optionally remove them, keeping the first occurrence."
         case .stripSalts: return "Write the parent molecule of each record: remove listed salts and solvents (exact matches only, never part of a molecule) and neutralise what is left, as in the ChEMBL Structure Pipeline."
         case .standardise: return "Check structures and standardise them as the [ChEMBL Structure Pipeline](https://github.com/chembl/ChEMBL_Structure_Pipeline) (successor to [MolVS](https://github.com/mcs07/MolVS)) does: penalty scores for problems, normalised functional groups, uncharged, and optionally the parent molecule. Serious problems go to a separate rejects file."
+        case .annotate: return "Mark every record with the filters it matches: a file of SMARTS patterns and their descriptions is searched for in each molecule, and the descriptions of the patterns it contains are written to a new field, comma separated. Nothing is removed — every record of the input file is written, with an empty field where nothing matched."
         }
     }
 
@@ -91,6 +94,9 @@ enum ToolKind: String, CaseIterable, Identifiable {
 
 struct ToolSettings: Equatable {
     var inputPath = ""
+    /// Filter annotation: the file of SMARTS patterns and descriptions, and the field to write.
+    var annotateQuery = ""
+    var annotateField = "Filter_matches"
     var inputFormat = ""
     var outputPath = ""
 
@@ -367,7 +373,7 @@ struct ToolSettings: Equatable {
             a += [try require(probeType, "the probe atom type"), try require(probeCharge, "the probe charge"), inputPath]
             return ("obprobe", a, !outputPath.isEmpty)
 
-        case .fileUtilities, .randomSelection, .duplicates, .stripSalts, .standardise:
+        case .fileUtilities, .randomSelection, .duplicates, .stripSalts, .standardise, .annotate:
             throw BuildError.missing("an action")
         }
     }

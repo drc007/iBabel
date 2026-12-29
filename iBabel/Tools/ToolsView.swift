@@ -82,6 +82,8 @@ final class ToolsViewModel: TaskViewModel {
         case .duplicates: return Self.duplicatesOutputPath(for: url, delete: settings.deleteDuplicates)
         case .stripSalts: return Self.parentOutputPath(for: url)
         case .standardise: return Standardiser.outputPath(for: url)
+        case .annotate: return url.deletingPathExtension().path + "_annotated."
+            + (url.pathExtension.isEmpty ? "sdf" : url.pathExtension)
         default: return nil
         }
     }
@@ -179,6 +181,7 @@ final class ToolsViewModel: TaskViewModel {
         if selected == .duplicates { duplicateCheck(); return }
         if selected == .stripSalts { stripSaltsAndSolvents(); return }
         if selected == .standardise { validateAndStandardise(); return }
+        if selected == .annotate { addFilterAnnotation(); return }
         guard let kind = selected, Alerts.requireObabel() else { return }
         let s = settings
         let cmd: (tool: String, args: [String], stdoutToFile: Bool)
@@ -510,6 +513,84 @@ final class ToolsViewModel: TaskViewModel {
                 throw CancellationError()
             }
         }
+    }
+
+    // MARK: Add filter annotation
+
+    /// Writes every record of the input file with a field naming the filters it matches.
+    func addFilterAnnotation() {
+        let s = settings
+        let o: MultiSubstructure.Options
+        do {
+            guard !s.annotateQuery.isEmpty else { throw ToolSettings.BuildError.missing("a file of SMARTS filters") }
+            guard !s.inputPath.isEmpty else { throw ToolSettings.BuildError.missing("an input file") }
+            guard !s.outputPath.isEmpty else { throw ToolSettings.BuildError.missing("an output file") }
+            let input = URL(fileURLWithPath: s.inputPath)
+            let output = URL(fileURLWithPath: s.outputPath)
+            guard input.standardizedFileURL != output.standardizedFileURL else {
+                throw ToolSettings.BuildError.missing("an output file different from the input")
+            }
+            guard let obabel = OpenBabel.obabelURL else { throw RandomSelection.SelectionError.noObabel }
+            let field = s.annotateField.trimmingCharacters(in: .whitespaces)
+            o = MultiSubstructure.Options(queryFile: URL(fileURLWithPath: s.annotateQuery), database: input,
+                                          sdf: try RandomSelection.isSDF(input), output: output, obabel: obabel,
+                                          annotate: true,
+                                          field: field.isEmpty ? MultiSubstructure.filterField : field)
+        } catch {
+            note(error.localizedDescription); return
+        }
+        guard Alerts.requireObabel() else { return }
+        clearResults()
+        appendLog("Annotate \(o.database.lastPathComponent) with the filters in \(o.queryFile.lastPathComponent)")
+
+        perform("Annotating") {
+            let stop = RandomSelection.CancelFlag()
+            let finished = RandomSelection.CancelFlag()
+            let report = Throttle { f in
+                Task { @MainActor in
+                    guard !finished.isSet else { return }
+                    self.status = "Annotating… \(Int(f * 100))%"
+                }
+            }
+            let outcome: MultiSubstructure.Outcome
+            do {
+                outcome = try await withTaskCancellationHandler {
+                    try await MultiSubstructure.annotate(o, isCancelled: { stop.isSet },
+                                                         progress: { report.report($0) })
+                } onCancel: { stop.set() }
+            } catch {
+                finished.set()
+                throw error
+            }
+            finished.set()
+            try Task.checkCancellation()
+            self.appendLog("\(outcome.patterns) filters in \(outcome.screens) screen\(outcome.screens == 1 ? "" : "s") "
+                           + "× \(outcome.databaseRecords) records: \(outcome.hits.count) matched, "
+                           + String(format: "screened in %.1f s, identified in %.1f s, written in %.1f s",
+                                    outcome.screenSeconds, outcome.identifySeconds, outcome.writeSeconds))
+            self.appendLog("Saved \(outcome.written) records to \(o.output?.path ?? "")")
+            self.textOutput = self.annotationSummary(outcome, options: o)
+            self.status = "\(outcome.hits.count.formatted()) of \(outcome.written.formatted()) records matched a filter"
+        }
+    }
+
+    private func annotationSummary(_ outcome: MultiSubstructure.Outcome, options o: MultiSubstructure.Options) -> String {
+        var lines = ["Filters:             \(outcome.patterns.formatted()) in \(outcome.screens) screen\(outcome.screens == 1 ? "" : "s")",
+                     "Records written:     \(outcome.written.formatted())",
+                     "Matched a filter:    \(outcome.hits.count.formatted())",
+                     "Field:               \(o.field)",
+                     String(format: "Searched in:         %.1f s (written in %.1f s)",
+                            outcome.searchSeconds, outcome.writeSeconds)]
+        let top = outcome.counts.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(15)
+        if !top.isEmpty {
+            lines.append("")
+            lines.append("Most common filters:")
+            for (description, count) in top { lines.append("  \(count.formatted())\t\(description)") }
+            if outcome.counts.count > top.count {
+                lines.append("  … and \(outcome.counts.count - top.count) more")
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 
     // MARK: Validate and standardise
@@ -870,6 +951,10 @@ struct ToolsView: View {
                 model.settings.stdFields = on.contains("fields")
                 if let p = on.compactMap({ Int($0) }).first { model.settings.stdRejectPenalty = p }
             }
+            // IBABEL_FILTERS="<SMARTS file>" sets the filter list for Add filter annotation.
+            if kind == .annotate, let f = ProcessInfo.processInfo.environment["IBABEL_FILTERS"] {
+                model.settings.annotateQuery = f
+            }
             if [.randomSelection, .duplicates, .stripSalts, .standardise].contains(kind) { try? await Task.sleep(nanoseconds: 500_000_000) }   // field detection
             // IBABEL_RENAME="Name=Drug name|logP=cLogP" opens the SD field rename dialog with those names
             // filled in; with IBABEL_RENAME_SAVE=1 it saves them without the dialog.
@@ -884,6 +969,11 @@ struct ToolsView: View {
                 return
             }
             model.run()
+            if kind == .annotate {
+                while model.isRunning { try? await Task.sleep(nanoseconds: 300_000_000) }
+                NSLog("[AnnotateTest] status=%@ | %@", model.status,
+                      model.log.split(separator: "\n").suffix(3).joined(separator: " | "))
+            }
         }
         #endif
     }
@@ -910,7 +1000,7 @@ extension ToolsView {
     @ViewBuilder private var sidebarSections: some View {
         Section("Open Babel operations") { ForEach(ToolKind.obabelOps) { row($0) } }
         Section("Open Babel programs") { ForEach(ToolKind.programs) { row($0) } }
-        Section("Utilities") { row(.fileUtilities); row(.randomSelection); row(.duplicates); row(.stripSalts); row(.standardise) }
+        Section("Utilities") { row(.fileUtilities); row(.randomSelection); row(.duplicates); row(.stripSalts); row(.standardise); row(.annotate) }
     }
 
     @ViewBuilder private func row(_ kind: ToolKind) -> some View {
@@ -978,6 +1068,7 @@ struct ToolDetail: View {
         case .duplicates: return "Check"
         case .stripSalts: return "Strip"
         case .standardise: return "Check"
+        case .annotate: return "Annotate"
         default: return "Run"
         }
     }
@@ -1161,6 +1252,9 @@ struct ToolDetail: View {
         case .standardise:
             standardiseForm
 
+        case .annotate:
+            annotateForm
+
         case .fileUtilities:
             VStack(alignment: .leading, spacing: 8) {
               HStack {
@@ -1181,6 +1275,23 @@ struct ToolDetail: View {
             Text("Counting and splitting read the file directly, so they are fast even for multi-gigabyte files. SD files split after each $$$$; other files split by line. Leave “Split into” empty to write the pieces next to the input.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    @ViewBuilder private var annotateForm: some View {
+        let s = $model.settings
+        VStack(alignment: .leading, spacing: 8) {
+            FileField(label: "Filters", path: s.annotateQuery)
+            HStack {
+                Text("Field").frame(width: 90, alignment: .trailing)
+                TextField("", text: s.annotateField, prompt: Text(MultiSubstructure.filterField))
+                    .textFieldStyle(.roundedBorder).frame(width: 200)
+                Text("Each line of the filter file holds a SMARTS pattern and, after a tab or comma, its description.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+            }
+        }
+        .disabled(model.isRunning)
+
     }
 
     @ViewBuilder private var randomSelectionForm: some View {

@@ -18,6 +18,16 @@
   reactive-group patterns over 149,396 molecules take 26 seconds, against about 11 minutes for 25
   `obabel` runs; the same 25 patterns over the 4.8 million molecules of a 13.8 GB supplier catalogue
   take 8.5 minutes and find 87,380 molecules. No index is needed.
+- **Add filter annotation** (Tools ▸ Utilities): marks every record of a file with the filters it
+  matches. Give it a list of SMARTS patterns and their descriptions — an unwanted-substructure or
+  reactive-group filter file, say — and each record is written out with a new field (default
+  `Filter_matches`) holding the descriptions of the patterns it contains, comma separated, empty
+  where nothing matched. Nothing is removed and nothing else is changed. A list of 1,790 filters is
+  packed into 43 combined screens, so the file is parsed 43 times rather than 1,790 times, and the
+  patterns a molecule actually contains are found by splitting the matched screen eight ways at a
+  time. 149,396 molecules against those 1,790 filters take about ten
+  minutes on a 24-core Mac (218 s screening, 374 s identifying, 0.7 s writing); 125,034 of them
+  matched at least one filter.
 - **ECFP2 is now the default fingerprint** for similarity searching; substructure searches still
   start with FP2, and the fingerprint follows the search type until you pick one yourself.
 

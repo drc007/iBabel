@@ -2,15 +2,20 @@
 //  MultiSubstructure.swift
 //  iBabel
 //
-//  Multi-substructure search: every pattern in a query file is searched for in one pass over the
-//  database, and each molecule that contains any of them is written once with the descriptions of
-//  the patterns it matched.
+//  Searching a file with many SMARTS patterns at once, for the Search tab's multi-substructure
+//  search and the Tools tab's filter annotation.
 //
-//  The patterns are combined into one recursive SMARTS, "[$(a),$(b),…]", which matches a molecule
-//  if any pattern does, so the whole database is parsed once instead of once per pattern. Records
-//  are read in parallel batches and passed to Open Babel through stdin with their number as the
-//  title, so the matches can be traced back to the records. Only the molecules that pass that
-//  screen are then tested against each pattern on its own, to say which ones they contain.
+//  Open Babel matches one pattern per run, so a list of 1,800 filters would mean 1,800 passes over
+//  the file. Instead the patterns are combined into recursive SMARTS, "[$(a),$(b),…]", which match
+//  a molecule if any of their patterns does. Open Babel's SMARTS parser takes about 8,000
+//  characters, so the list becomes a handful of such screens; a pattern that cannot go into one (it
+//  is in two parts, or does not start with an atom) becomes a screen of its own.
+//
+//  Records are read in parallel batches and passed to obabel through stdin with the record number
+//  as the title, so matches can be traced back to records; every screen is run on a batch while its
+//  text is in memory, so the file is read once however many screens there are. The patterns a
+//  molecule contains are then found by halving the screen's pattern list and testing each half,
+//  which parses a molecule about 2·log₂(n) times instead of n.
 //
 
 import Foundation
@@ -23,12 +28,24 @@ enum MultiSubstructure {
     static let smartsField = "Matching_SMARTS"
     static let countField = "Substructures_matched"
     static let fieldNames = [matchesField, smartsField, countField]
+    /// The field the Tools tab's filter annotation writes.
+    static let filterField = "Filter_matches"
 
-    // MARK: Patterns
+    /// Open Babel's SMARTS parser takes about 8,192 characters; stay under it.
+    static let smartsBudget = 7_900
+
+    // MARK: Patterns and screens
 
     struct Pattern: Sendable, Equatable {
         var smarts: String
         var description: String
+    }
+
+    /// One obabel run: a SMARTS that matches a molecule if any of its patterns does.
+    struct Screen: Sendable {
+        var smarts: String
+        /// Indices into the pattern list.
+        var patterns: [Int]
     }
 
     struct Hit: Sendable {
@@ -44,12 +61,16 @@ enum MultiSubstructure {
         var hits: [Hit] = []
         var previewHits: [Hit] = []
         var patterns = 0
+        var screens = 0
         var databaseRecords = 0
         var screened = 0
         var written = 0
         var searchSeconds = 0.0
+        var screenSeconds = 0.0
+        var identifySeconds = 0.0
         var writeSeconds = 0.0
-        var oneScreen = true            // false when each pattern had to be searched separately
+        /// How many molecules each description matched.
+        var counts: [String: Int] = [:]
         var previewFile: URL?
     }
 
@@ -59,19 +80,29 @@ enum MultiSubstructure {
         var sdf: Bool
         var output: URL?
         var obabel: URL
+        /// Write every record, with an empty field where nothing matched, instead of the hits only.
+        var annotate = false
+        /// The field the matched descriptions go into when annotating.
+        var field = filterField
+        /// How long a combined SMARTS may be; lower it only in tests.
+        var budget = smartsBudget
         var workers = max(1, ProcessInfo.processInfo.activeProcessorCount - 2)
-        var batch = 2_000
+        /// The most records in one obabel run. Long runs amortise the time obabel takes to start
+        /// (about 0.17 s), which matters when every batch is run against dozens of screens.
+        var batch = 10_000
         var previewLimit = 2000
     }
 
     enum SubstructureError: LocalizedError {
         case noPatterns(String)
+        case noRecords(String)
         case noHits
         var errorDescription: String? {
             switch self {
             case .noPatterns(let p):
                 return "No SMARTS patterns could be read from \(p). Each line should hold a SMARTS "
                      + "pattern and, after a tab or comma, its description."
+            case .noRecords(let f): return "\(f) holds no records."
             case .noHits: return "No molecule contains any of the patterns."
             }
         }
@@ -110,14 +141,43 @@ enum MultiSubstructure {
         return out
     }
 
-    /// One SMARTS that matches a molecule if any of `patterns` does, or nil if they can't be
-    /// combined (a pattern in several parts, or one that doesn't start with an atom).
+    /// Whether a pattern can go into a combined SMARTS: it must be one part and start with an atom.
+    static func canCombine(_ smarts: String) -> Bool {
+        guard let first = smarts.first, !smarts.contains("."), !"-=#:~/\\@+".contains(first) else { return false }
+        return true
+    }
+
+    static func combinedSmarts(_ smarts: [String]) -> String {
+        smarts.count == 1 ? smarts[0] : "[" + smarts.map { "$(" + $0 + ")" }.joined(separator: ",") + "]"
+    }
+
+    /// One SMARTS that matches a molecule if any of `patterns` does, or nil if one of them cannot
+    /// be combined with the others.
     static func combined(_ patterns: [Pattern]) -> String? {
-        for p in patterns {
-            let s = p.smarts
-            guard !s.isEmpty, !s.contains("."), let first = s.first, !"-=#:~/\\@+".contains(first) else { return nil }
-        }
+        guard !patterns.isEmpty, patterns.allSatisfy({ canCombine($0.smarts) }) else { return nil }
         return "[" + patterns.map { "$(" + $0.smarts + ")" }.joined(separator: ",") + "]"
+    }
+
+    /// The runs needed to test `indices` of `patterns`: as few combined screens as the SMARTS
+    /// parser's length allows, plus one screen for each pattern that cannot be combined.
+    static func screens(of indices: [Int], _ patterns: [Pattern], budget: Int = smartsBudget) -> [Screen] {
+        var out: [Screen] = []
+        var group: [Int] = []
+        var chars = 2
+        func flush() {
+            guard !group.isEmpty else { return }
+            out.append(Screen(smarts: combinedSmarts(group.map { patterns[$0].smarts }), patterns: group))
+            group = []; chars = 2
+        }
+        for i in indices {
+            let smarts = patterns[i].smarts
+            guard canCombine(smarts) else { out.append(Screen(smarts: smarts, patterns: [i])); continue }
+            if chars + smarts.count + 4 > budget { flush() }
+            group.append(i)
+            chars += smarts.count + 4
+        }
+        flush()
+        return out
     }
 
     /// Whether obabel reads `smarts` (checked on one small molecule before the real search).
@@ -135,78 +195,88 @@ enum MultiSubstructure {
         var outcome = Outcome()
         let patterns = try await patterns(from: o.queryFile, obabel: o.obabel)
         outcome.patterns = patterns.count
-
-        // One screening pass if the patterns can be combined, otherwise one pass per pattern.
-        var screens: [String] = patterns.map(\.smarts)
-        if let one = combined(patterns), await isUsable(one, obabel: o.obabel) {
-            screens = [one]
-        } else {
-            outcome.oneScreen = false
-        }
+        let all = screens(of: Array(patterns.indices), patterns, budget: o.budget)
+        outcome.screens = all.count
 
         let ends = try await RandomSelection.indexRecords(o.database, sdf: o.sdf) { _ in }
         outcome.databaseRecords = ends.count
-        guard !ends.isEmpty else { throw SubstructureError.noHits }
+        guard !ends.isEmpty else { throw SubstructureError.noRecords(o.database.lastPathComponent) }
         let reader = try RandomSelection.RecordReader(url: o.database, ends: ends,
                                                       latin1File: (try? FileScanner.isLatin1(o.database)) ?? false)
         let searchStart = Date()
 
-        // 1. Screen every record.
-        var matched: [Int: Set<Int>] = [:]          // record -> indices of patterns known to match
-        // The screen is nearly all of the work, so it fills most of the progress.
-        let screened = try await search(screens, over: Array(0 ..< ends.count), reader: reader, options: o,
-                                        isCancelled: isCancelled, progress: { progress($0 * 0.9) })
-        for (record, hits) in screened { matched[record] = outcome.oneScreen ? [] : hits }
+        // 1. Which screens each record matches. This reads the whole file, so it is most of the work.
+        let screened = try await match(all.map(\.smarts), over: Array(0 ..< ends.count), reader: reader,
+                                       options: o, isCancelled: isCancelled, progress: { progress($0 * 0.8) })
         outcome.screened = screened.count
+        outcome.screenSeconds = Date().timeIntervalSince(searchStart)
         if isCancelled() { throw CancellationError() }
 
-        // 2. Say which patterns the molecules that passed contain.
-        if outcome.oneScreen && !matched.isEmpty {
-            let candidates = matched.keys.sorted()
-            let found = try await search(patterns.map(\.smarts), over: candidates, reader: reader, options: o,
-                                         isCancelled: isCancelled, progress: { progress(0.9 + $0 * 0.1) })
-            for (record, hits) in found { matched[record] = hits }
+        // 2. Which patterns of a matched screen the molecules contain.
+        var byScreen: [Int: [Int]] = [:]              // screen -> records it matched
+        for (record, hits) in screened {
+            for screen in hits { byScreen[screen, default: []].append(record) }
         }
+        let nodes = byScreen.sorted { $0.key < $1.key }
+            .map { Node(indices: all[$0.key].patterns, records: $0.value.sorted()) }
+        let matched = try await identify(nodes, patterns, reader: reader, options: o,
+                                         isCancelled: isCancelled, progress: { progress(0.8 + $0 * 0.2) })
         outcome.searchSeconds = Date().timeIntervalSince(searchStart)
-        if isCancelled() { throw CancellationError() }
+        outcome.identifySeconds = outcome.searchSeconds - outcome.screenSeconds
 
         outcome.hits = matched.keys.sorted().compactMap { record in
             let indices = matched[record]!.sorted()
-            guard !indices.isEmpty else { return nil }      // the screen matched but no pattern did
+            guard !indices.isEmpty else { return nil }      // a screen matched but no single pattern did
             let text = reader.text(record).text
             let title = o.sdf ? RandomSelection.sdTitle(text) : RandomSelection.smilesTitle(text)
             return Hit(record: record, title: title, patterns: indices.map { patterns[$0] })
         }
-        guard !outcome.hits.isEmpty else { throw SubstructureError.noHits }
+        for hit in outcome.hits {
+            for p in hit.patterns { outcome.counts[p.description, default: 0] += 1 }
+        }
+        if outcome.hits.isEmpty && !o.annotate { throw SubstructureError.noHits }
 
-        // 3. Write the hits, keeping each record's own bytes, line ends and encoding.
+        // 3. Write the records, keeping their own bytes, line ends and encoding.
         let writeStart = Date()
         if let output = o.output {
-            outcome.written = try write(outcome.hits, reader: reader, sdf: o.sdf, to: output, isCancelled: isCancelled)
+            outcome.written = try write(outcome.hits, reader: reader, sdf: o.sdf, to: output, options: o,
+                                        allRecords: o.annotate ? ends.count : nil, isCancelled: isCancelled)
         }
-        outcome.previewHits = Array(outcome.hits.prefix(o.previewLimit))
-        let preview = TempFiles.url("multi-substructure-preview." + (o.sdf ? "sdf" : "smi"))
-        _ = try write(outcome.previewHits, reader: reader, sdf: o.sdf, to: preview, isCancelled: isCancelled)
-        outcome.previewFile = preview
+        if !o.annotate {
+            outcome.previewHits = Array(outcome.hits.prefix(o.previewLimit))
+            let preview = TempFiles.url("multi-substructure-preview." + (o.sdf ? "sdf" : "smi"))
+            _ = try write(outcome.previewHits, reader: reader, sdf: o.sdf, to: preview, options: o,
+                          allRecords: nil, isCancelled: isCancelled)
+            outcome.previewFile = preview
+        }
         outcome.writeSeconds = Date().timeIntervalSince(writeStart)
         return outcome
     }
 
-    /// For each record of `records`, which of `smarts` it contains. Each batch of records is
-    /// matched against each pattern as a job of its own, so every core has work even when there
-    /// are few records left or only one pattern.
-    private static func search(_ smarts: [String], over records: [Int],
-                               reader: RandomSelection.RecordReader, options o: Options,
-                               isCancelled: @escaping @Sendable () -> Bool,
-                               progress: @escaping @Sendable (Double) -> Void) async throws -> [Int: Set<Int>] {
+    /// Annotates every record of a file with the descriptions of the patterns it contains.
+    static func annotate(_ o: Options,
+                         isCancelled: @escaping @Sendable () -> Bool = { false },
+                         progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Outcome {
+        var options = o
+        options.annotate = true
+        return try await run(options, isCancelled: isCancelled, progress: progress)
+    }
+
+    // MARK: Matching
+
+    /// Which of `smarts` each record matches, as indices into `smarts`. Records are read in
+    /// batches; every screen is run on a batch while its text is in memory, so the file is read
+    /// once however many screens there are.
+    private static func match(_ smarts: [String], over records: [Int],
+                              reader: RandomSelection.RecordReader, options o: Options,
+                              isCancelled: @escaping @Sendable () -> Bool,
+                              progress: @escaping @Sendable (Double) -> Void) async throws -> [Int: Set<Int>] {
         var found: [Int: Set<Int>] = [:]
         guard !records.isEmpty, !smarts.isEmpty else { return [:] }
-        // Enough batches to keep every worker busy, without making the obabel runs too short.
-        let size = max(100, min(o.batch, records.count * smarts.count / max(1, o.workers)))
-        let batches = stride(from: 0, to: records.count, by: size).map {
-            Array(records[$0 ..< min(records.count, $0 + size)])
-        }
-        let jobs = batches.indices.flatMap { b in smarts.indices.map { (batch: b, pattern: $0) } }
+        // Long batches, so starting obabel (about a tenth of a second) costs little, but enough
+        // of them that every worker has one.
+        let batches = batched(records, workers: o.workers, limit: o.batch)
+        let jobs = batches.indices.flatMap { b in smarts.indices.map { (batch: b, screen: $0) } }
         var next = 0, done = 0
         try await withThrowingTaskGroup(of: (Int, Set<Int>).self) { group in
             func launch() {
@@ -214,15 +284,15 @@ enum MultiSubstructure {
                 let job = jobs[next]
                 next += 1
                 group.addTask {
-                    if isCancelled() { return (job.pattern, []) }
+                    if isCancelled() { return (job.screen, []) }
                     let items = batches[job.batch].map { (slot: $0, text: reader.text($0).text) }
-                    return (job.pattern, try await matching(smarts[job.pattern], items: items,
+                    return (job.screen, try await matching(smarts[job.screen], items: items,
                                                            sdf: o.sdf, obabel: o.obabel))
                 }
             }
             for _ in 0 ..< o.workers { launch() }
-            while let (pattern, slots) = try await group.next() {
-                for slot in slots { found[slot, default: []].insert(pattern) }
+            while let (screen, slots) = try await group.next() {
+                for slot in slots { found[slot, default: []].insert(screen) }
                 done += 1
                 progress(Double(done) / Double(jobs.count))
                 try Task.checkCancellation()
@@ -230,6 +300,103 @@ enum MultiSubstructure {
             }
         }
         return found
+    }
+
+    /// Records split into batches long enough to be worth starting obabel for, but numerous
+    /// enough to keep every worker busy.
+    private static func batched(_ records: [Int], workers: Int, limit: Int) -> [[Int]] {
+        // Never less than a thousand records a run: starting obabel costs more than matching them.
+        let size = min(max(1_000, records.count / max(1, workers * 2) + 1), max(1_000, limit))
+        return stride(from: 0, to: records.count, by: size).map {
+            Array(records[$0 ..< min(records.count, $0 + size)])
+        }
+    }
+
+    /// A set of patterns still to be told apart, and the records that matched them together.
+    private struct Node: Sendable {
+        var indices: [Int]
+        var records: [Int]
+    }
+
+    /// Which of a node's patterns each of its records contains, by halving the pattern list and
+    /// testing each half: a molecule is parsed about 2·log₂(n) times instead of n. Every half of
+    /// every node at one level is run as one pool of obabel jobs, so the cores stay busy however
+    /// small the pieces become.
+    private static func identify(_ nodes: [Node], _ patterns: [Pattern],
+                                 reader: RandomSelection.RecordReader, options o: Options,
+                                 isCancelled: @escaping @Sendable () -> Bool,
+                                 progress: @escaping @Sendable (Double) -> Void) async throws -> [Int: Set<Int>] {
+        var found: [Int: Set<Int>] = [:]
+        var level = nodes
+        var depth = 0.0
+        let levels = max(1.0, log2(Double(max(2, nodes.map(\.indices.count).max() ?? 2))) / 3)
+        while !level.isEmpty {
+            if isCancelled() { throw CancellationError() }
+            var jobs: [(node: Int, half: Int, smarts: String, records: [Int])] = []
+            var halvesOf: [[[Int]]] = []
+            for (n, node) in level.enumerated() {
+                guard node.indices.count > 1 else {
+                    if let only = node.indices.first {
+                        for record in node.records { found[record, default: []].insert(only) }
+                    }
+                    halvesOf.append([])
+                    continue
+                }
+                // Eight ways at a time rather than two: a molecule is parsed a few more times,
+                // but in far fewer, longer obabel runs.
+                let halves = split(node.indices, ways: 8)
+                halvesOf.append(halves)
+                let batches = batched(node.records, workers: o.workers, limit: o.batch)
+                for (h, half) in halves.enumerated() {
+                    for screen in screens(of: half, patterns, budget: o.budget) {
+                        for batch in batches { jobs.append((n, h, screen.smarts, batch)) }
+                    }
+                }
+            }
+            guard !jobs.isEmpty else { break }
+
+            var hit: [[Set<Int>]] = halvesOf.map { Array(repeating: Set<Int>(), count: $0.count) }
+            var next = 0
+            try await withThrowingTaskGroup(of: (Int, Int, Set<Int>).self) { group in
+                func launch() {
+                    guard next < jobs.count else { return }
+                    let job = jobs[next]
+                    next += 1
+                    group.addTask {
+                        if isCancelled() { return (job.node, job.half, []) }
+                        let items = job.records.map { (slot: $0, text: reader.text($0).text) }
+                        return (job.node, job.half,
+                                try await matching(job.smarts, items: items, sdf: o.sdf, obabel: o.obabel))
+                    }
+                }
+                for _ in 0 ..< o.workers { launch() }
+                while let (node, half, records) = try await group.next() {
+                    hit[node][half].formUnion(records)
+                    try Task.checkCancellation()
+                    launch()
+                }
+            }
+
+            var following: [Node] = []
+            for (n, halves) in halvesOf.enumerated() {
+                for (h, half) in halves.enumerated() where !hit[n][h].isEmpty {
+                    following.append(Node(indices: half, records: hit[n][h].sorted()))
+                }
+            }
+            level = following
+            depth += 1
+            progress(min(1, depth / levels))
+        }
+        return found
+    }
+
+    /// `indices` in up to `ways` groups of nearly equal size.
+    private static func split(_ indices: [Int], ways: Int) -> [[Int]] {
+        let ways = min(max(2, ways), indices.count)
+        let size = (indices.count + ways - 1) / ways
+        return stride(from: 0, to: indices.count, by: size).map {
+            Array(indices[$0 ..< min(indices.count, $0 + size)])
+        }
     }
 
     /// The slots of `items` whose record contains `smarts`.
@@ -262,23 +429,29 @@ enum MultiSubstructure {
         return slots
     }
 
-    /// Writes the hit records with the matched descriptions added.
+    // MARK: Writing
+
+    /// Writes the hit records with the matched descriptions added. With `allRecords` set, every
+    /// record of the file is written, those that matched nothing with an empty field.
     static func write(_ hits: [Hit], reader: RandomSelection.RecordReader, sdf: Bool, to output: URL,
+                      options o: Options, allRecords: Int? = nil,
                       isCancelled: @escaping @Sendable () -> Bool = { false }) throws -> Int {
         let partial = output.appendingPathExtension("partial")
         FileManager.default.createFile(atPath: partial.path, contents: nil)
         guard let handle = FileHandle(forWritingAtPath: partial.path) else {
             throw FileScanner.ScanError.cannotOpen(partial.path)
         }
+        let byRecord = Dictionary(uniqueKeysWithValues: hits.map { ($0.record, $0) })
+        let records: [Int] = allRecords.map { Array(0 ..< $0) } ?? hits.map(\.record)
         var written = 0
         var buffer = Data()
-        for hit in hits {
+        for record in records {
             if isCancelled() {
                 try? handle.close(); try? FileManager.default.removeItem(at: partial); throw CancellationError()
             }
-            let source = reader.text(hit.record)
+            let source = reader.text(record)
             guard !source.text.isEmpty else { continue }
-            buffer += source.data(withFields(of: hit, added: source.text, sdf: sdf))
+            buffer += source.data(text(of: byRecord[record], record: source.text, sdf: sdf, options: o))
             written += 1
             if buffer.count > 4_000_000 { handle.write(buffer); buffer.removeAll(keepingCapacity: true) }
         }
@@ -290,6 +463,17 @@ enum MultiSubstructure {
     }
 
     /// The record text with the new fields (SD) or the descriptions added to the title (SMILES).
+    private static func text(of hit: Hit?, record: String, sdf: Bool, options o: Options) -> String {
+        if o.annotate {
+            let descriptions = hit?.descriptions ?? ""
+            if sdf { return RandomSelection.addingFields([(o.field, descriptions)], to: record) }
+            return descriptions.isEmpty ? record : RandomSelection.addingToSmilesTitle([descriptions], to: record)
+        }
+        guard let hit else { return record }
+        return withFields(of: hit, added: record, sdf: sdf)
+    }
+
+    /// The record text with the search's three fields added.
     static func withFields(of hit: Hit, added record: String, sdf: Bool) -> String {
         let fields = [(matchesField, hit.descriptions),
                       (smartsField, hit.smarts),

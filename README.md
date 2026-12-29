@@ -27,7 +27,7 @@ files with accented characters. Download the app from the
 |---|---|
 | **Convert** | Any obabel conversion. Formats come from the Open Babel 3 format list (alphabetical, with descriptions, including 3.2's new `cjson` and `ket`); per-format read/write options are read live from `obabel -H<format>`. Options are grouped as General, Titles & properties, and Structure processing. The exact command line is shown and can be edited and re-run. |
 | **Search** | Substructure, exact and similarity searches, with a choice of fingerprint (ECFP2 by default for similarity, FP2 for substructure; FP3, FP4, MACCS and ECFP0–10 also available). **Multi-structure similarity** searches with every molecule of a query file (SD, SMILES or CSV) at once, natively and on all cores, writing each hit once with the query it matched best, that score, and every match it made (see the timings below). **Multi-substructure** does the same with a file of SMARTS patterns and their descriptions, writing each hit once with the descriptions of every pattern it contains. Fastsearch indexes are built per fingerprint (`<file>.<FP>.fs`) and reused. *Names only* returns just the molecule names. Queries can be drawn in **Ketcher**, which opens in a sheet only while drawing. *Browse file* lists the whole file (up to 100,000 records) in the results table before a search. |
-| **Tools** | obabel operations replacing the old standalone programs: `--gen3d`, `--conformer`, `--confab`, `--minimize`, `--energy`, `--align`. Also obprop, obrms, obrotate, obspectrophore (with similarity ranking), obsym, obtautomer, obthermo and obprobe, plus fast native file utilities (count, head, list and rename SD fields, split) and random selection of N molecules, optionally within an MW and logP range (file fields or values calculated by Open Babel), with an estimated time left and Cancel, and duplicate checking by InChIKey (from a field or calculated in parallel), marking each record and optionally removing repeats, and stripping salts and solvents to the parent molecule (ChEMBL Structure Pipeline lists, exact whole-fragment matches, then neutralising; the lists are editable files in ~/Library/Application Support/iBabel), and validating and standardising structures as the ChEMBL Structure Pipeline (MolVS's successor) does: penalty scores, a rejects file, the ChEMBL normalisation and uncharging rules and an optional parent, written natively without RDKit. |
+| **Tools** | obabel operations replacing the old standalone programs: `--gen3d`, `--conformer`, `--confab`, `--minimize`, `--energy`, `--align`. Also obprop, obrms, obrotate, obspectrophore (with similarity ranking), obsym, obtautomer, obthermo and obprobe, plus fast native file utilities (count, head, list and rename SD fields, split) and random selection of N molecules, optionally within an MW and logP range (file fields or values calculated by Open Babel), with an estimated time left and Cancel, and duplicate checking by InChIKey (from a field or calculated in parallel), marking each record and optionally removing repeats, and stripping salts and solvents to the parent molecule (ChEMBL Structure Pipeline lists, exact whole-fragment matches, then neutralising; the lists are editable files in ~/Library/Application Support/iBabel), and validating and standardising structures as the ChEMBL Structure Pipeline (MolVS's successor) does: penalty scores, a rejects file, the ChEMBL normalisation and uncharging rules and an optional parent, written natively without RDKit, and adding a filter annotation: every record is written out with a field naming the SMARTS filters it matches (descriptions from the filter file, comma separated, empty where nothing matched). |
 | **Viewer** | Browse records with a live count (“Showing N of M records”) that updates after filter and remove. 2D/3D display, SMARTS and property filters, SD data fields as movable, sortable columns, export, and editing in Ketcher. |
 | **Seeker** | PubChem, CIR, ChEMBL, UniChem (v1 API) and RCSB PDB (Search API v2 + Data API), with an in-app 3D viewer, plus 2D ligands and binding-site close-ups for PDB entries. |
 
@@ -48,6 +48,19 @@ that screen are tested against each pattern to say which ones they contain.
 One `obabel -s` run over the 149,396-molecule file takes 26 seconds, so searching the 25 patterns
 one at a time would take about 11 minutes there, and some six hours over the 4.8 million-molecule
 catalogue. The hits are identical to `obabel`'s, checked pattern by pattern on both files.
+
+### Filter annotation (Tools)
+
+Every record is written out with a field naming the filters it matches, using a 1,790-pattern
+SMARTS filter list packed into 43 combined screens.
+
+| File | Records | Filters | Matched | Screening | Identifying | Write |
+|---|---:|---:|---:|---:|---:|---:|
+| ZINC subset | 20,022 | 1,790 | 16,748 | 37 s | 65 s | 0.1 s |
+| ZINC sample | 149,396 | 1,790 | 125,034 | 218 s | 374 s | 0.7 s |
+
+Searching those 1,790 filters one at a time with `obabel` would mean 1,790 passes over the file,
+about 13 hours for the 149,396-molecule file.
 
 ### Multi-structure similarity
 
