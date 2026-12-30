@@ -3,15 +3,12 @@
 A macOS GUI for [Open Babel](https://openbabel.org) — file conversion, searching, tools,
 a molecule viewer and online look-ups (PubChem, CIR, ChEMBL, UniChem, RCSB PDB).
 
-**New:** multi-structure similarity and multi-substructure searches — search with every molecule of
-an SD, SMILES or CSV file, or every SMARTS pattern of a list, at once, with the matching query names
-and scores, or the matched pattern descriptions, added to the results.
-
-**New in 6.1:** SD data fields as columns in the Viewer, and SD field rename in File utilities.
-See [What's new in 6.1](https://drc007.github.io/iBabel/site/whats-new-6.1.html), the
-[full guide](https://drc007.github.io/iBabel/), [CHANGES.md](CHANGES.md) and the
-[PDF manual](docs/iBabel-6.1.1.pdf). Version 6.1.1 fixes files from Windows and
-files with accented characters. Download the app from the
+**New in 6.2:** multi-structure similarity and multi-substructure searches — search with every
+molecule of an SD, SMILES or CSV file, or every SMARTS pattern of a list, at once, with the matching
+query names and scores, or the matched pattern descriptions, added to the results — and a filter
+annotation tool that marks every record of a file with the filters it contains.
+See the [full guide](https://drc007.github.io/iBabel/), [CHANGES.md](CHANGES.md) and the
+[PDF manual](docs/iBabel-6.2.pdf). Download the app from the
 [releases page](https://github.com/drc007/iBabel/releases/latest).
 
 ## Requirements
@@ -51,8 +48,9 @@ catalogue. The hits are identical to `obabel`'s, checked pattern by pattern on b
 
 ### Filter annotation (Tools)
 
-Every record is written out with a field naming the filters it matches, using a 1,790-pattern
-SMARTS filter list packed into 43 combined screens.
+Every record is written out with a field naming the filters it matches, using the 1,790-pattern
+SMARTS filter list in [examples/SMARTSfilter.txt](examples/SMARTSfilter.txt), packed into 43
+combined screens.
 
 | File | Records | Filters | Matched | Screening | Identifying | Write |
 |---|---:|---:|---:|---:|---:|---:|
@@ -117,6 +115,8 @@ iBabel/
   Debug/     DEBUG-only snapshot hook (IBABEL_SNAPSHOT_DIR) used for layout checks
 iBabelTests/ unit, obabel integration and live web-service tests
 docs/        site/ (web guide and what's new pages), PDF manual, benchmark-counts.md
+examples/    SMARTSfilter.txt, a 1,790-pattern unwanted-substructure list for
+             Add filter annotation and Multi-substructure search
 ```
 
 The storyboard now holds only the menu, the main window and the tab bar; each tab's

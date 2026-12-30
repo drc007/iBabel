@@ -392,7 +392,15 @@ brew install open-babel</code></pre>
 <!-- ============================================================ -->
 <section id="new">
   <div class="text">
-    <h2><span class="kicker">Version 6.1.1</span>What’s new</h2>
+    <h2><span class="kicker">Version 6.2</span>What’s new</h2>
+    <h3>New in version 6.2</h3>
+    <ul class="features">
+      <li><strong>Multi-structure similarity search:</strong> search with every molecule of a query file (SD, SMILES or CSV) at once. Each molecule that reaches the Tanimoto threshold is listed and saved once, carrying the name of the query it matched best, that score, how many queries it matched, and the full list of names and scores. 100 queries against 150,000 molecules take about a tenth of a second once the index is built.</li>
+      <li><strong>Multi-substructure search:</strong> search with every pattern of a SMARTS list — or every molecule of a structure file — at once, with the descriptions of the patterns each hit contains added to the results. 25 reactive-group patterns over 149,396 molecules take 26 seconds, against about 11 minutes for 25 separate <code>obabel</code> runs. No index is needed.</li>
+      <li><strong>Add filter annotation</strong> (Tools ▸ Utilities) marks every record of a file with the filters it matches, removing nothing. A 1,790-pattern filter list is packed into 43 screens, so the file is parsed 43 times rather than 1,790 times.</li>
+      <li><strong>ECFP2 is now the default fingerprint</strong> for similarity searching; substructure searches still start with FP2, and the fingerprint follows the search type until you pick one yourself.</li>
+      <li>An example filter list, <a href="https://github.com/drc007/iBabel/blob/main/examples/SMARTSfilter.txt"><code>examples/SMARTSfilter.txt</code></a> (1,790 unwanted substructures and reactive groups), comes with the source.</li>
+    </ul>
     <h3>Fixed in version 6.1.1</h3>
     <ul class="features">
       <li><strong>Files from Windows</strong> work in every tool and in the Viewer. Before, Duplicate check missed duplicates and could write a damaged file, and Random selection and Validate and standardise found nothing to use. If you ran these tools on a Windows file with 6.1 or earlier, run them again.</li>

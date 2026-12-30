@@ -1,4 +1,4 @@
-# Unreleased
+# Changes in iBabel 6.2 (December 2026)
 
 - **Multi-structure similarity search** (Search ▸ Multi-structure similarity): searches with every
   molecule of a query file (SD, SMILES or CSV) at once. Each molecule that reaches the Tanimoto
