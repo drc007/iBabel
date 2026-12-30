@@ -8,11 +8,15 @@ molecule of an SD, SMILES or CSV file, or every SMARTS pattern of a list, at onc
 query names and scores, or the matched pattern descriptions, added to the results — and a filter
 annotation tool that marks every record of a file with the filters it contains.
 
+**New in 6.2.2:** ready-made PAINS and Dundee filter lists in `Filters/`, filter files read
+whichever way round their columns are written, and a SMARTS pattern Open Babel cannot read is
+named instead of quietly matching nothing.
+
 **New in 6.2.1:** a saved hits file is named after the format it is written in, and an existing
 fastsearch index can be chosen to search instead of building one.
 
 See the [full guide](https://drc007.github.io/iBabel/), [CHANGES.md](CHANGES.md) and the
-[PDF manual](docs/iBabel-6.2.1.pdf).
+[PDF manual](docs/iBabel-6.2.2.pdf).
 
 ## Download
 

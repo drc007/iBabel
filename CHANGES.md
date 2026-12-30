@@ -1,4 +1,4 @@
-# Unreleased
+# Changes in iBabel 6.2.2 (December 2026)
 
 - **Filter files in `Filters/`:** a PAINS list (539 patterns) and the Dundee unwanted-functionality
   list (102 patterns) come with the source, ready for Add filter annotation and Multi-substructure

@@ -392,7 +392,13 @@ brew install open-babel</code></pre>
 <!-- ============================================================ -->
 <section id="new">
   <div class="text">
-    <h2><span class="kicker">Version 6.2.1</span>What’s new</h2>
+    <h2><span class="kicker">Version 6.2.2</span>What’s new</h2>
+    <h3>New in version 6.2.2</h3>
+    <ul class="features">
+      <li><strong>Filter lists come with the source:</strong> <a href="https://github.com/drc007/iBabel/blob/main/Filters/PAINSfilter.txt"><code>Filters/PAINSfilter.txt</code></a> (539 pan-assay interference patterns) and <a href="https://github.com/drc007/iBabel/blob/main/Filters/DundeeFilter.txt"><code>Filters/DundeeFilter.txt</code></a> (102 unwanted functional groups), ready for Add filter annotation and Multi-substructure search.</li>
+      <li><strong>Filter files are read as they come:</strong> a list whose header names its second column as the SMARTS — the way a PAINS list is written, <code>Description</code> then <code>SMARTS</code> — is read that way round, and lines beginning with <code>#</code> are comments rather than patterns.</li>
+      <li><strong>A pattern Open Babel cannot read is now named</strong> in the log and the run summary, and left out of the search. One damaged SMARTS used to take its whole screen down with it, so a filter list could quietly find no hits at all.</li>
+    </ul>
     <h3>New in version 6.2.1</h3>
     <ul class="features">
       <li><strong>Saved hits are named after what is written:</strong> when the output path has no extension, the Search tab adds the one for the format it will write — the chosen output format, <code>.txt</code> for names only, or the searched file’s own extension for the two multi-structure searches, whose hits always keep that format.</li>
