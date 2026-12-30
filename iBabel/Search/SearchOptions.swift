@@ -111,6 +111,26 @@ struct SearchOptions: Equatable {
         return a
     }
 
+    /// Adds `ext` to a saved file's path when it has none, so its name says what is in it.
+    /// A path that already ends in an extension is left alone.
+    static func adding(extension ext: String, to path: String) -> String {
+        var p = path.trimmingCharacters(in: .whitespaces)
+        guard !p.isEmpty, !ext.isEmpty else { return p }
+        while p.hasSuffix(".") { p.removeLast() }
+        guard !p.isEmpty, URL(fileURLWithPath: p).pathExtension.isEmpty else { return p }
+        return p + "." + ext
+    }
+
+    /// The extension a saved hits file should have for what will actually be written: the chosen
+    /// output format, `txt` for names only, or the database's own extension when the format popup
+    /// is on autodetect (a `.fs` index writes SMILES).
+    static func savedExtension(format: String, namesOnly: Bool, databaseExtension: String) -> String {
+        if namesOnly { return "txt" }
+        if !format.isEmpty { return format }
+        let ext = databaseExtension.lowercased()
+        return ext.isEmpty || ext == "fs" ? "smi" : ext
+    }
+
     /// Arguments that build a fastsearch index of the database with the chosen fingerprint.
     func indexArguments(indexPath: String) throws -> [String] {
         guard !databasePath.isEmpty else { throw BuildError.noDatabase }

@@ -127,6 +127,15 @@ final class SearchViewModel: TaskViewModel {
         return idx
     }
 
+    /// Searches an existing fastsearch index instead of a structure file, so a `.fs` built
+    /// earlier (or elsewhere) can be used as it is.
+    func chooseIndex() {
+        guard let url = FilePanels.chooseFile(title: "Choose a fastsearch index", types: ["fs"]) else { return }
+        options.databasePath = url.path
+        options.databaseFormat = ""
+        refreshIndexInfo()
+    }
+
     func buildIndexNow() {
         guard Alerts.requireObabel(), !options.databasePath.isEmpty, !options.databaseIsIndex else { return }
         let db = URL(fileURLWithPath: options.databasePath)
@@ -165,7 +174,12 @@ final class SearchViewModel: TaskViewModel {
                 self.status = "Searching…"
             }
 
-            let outPath = out.isEmpty ? nil : out
+            // Name the saved file after what will be written, when no extension was given.
+            let savedExt = SearchOptions.savedExtension(
+                format: self.outputFormat, namesOnly: opts.namesOnly,
+                databaseExtension: URL(fileURLWithPath: opts.databasePath).pathExtension)
+            let outPath = out.isEmpty ? nil : SearchOptions.adding(extension: savedExt, to: out)
+            if let outPath, outPath != out { self.outputPath = outPath }
             let similarity = opts.kind.isSimilarity
             self.lastSearchWasSimilarity = similarity
             var count = 0
@@ -254,10 +268,13 @@ final class SearchViewModel: TaskViewModel {
             try? FileManager.default.removeItem(at: queryIndex)
             try await self.runLogged(opts.queryIndexArguments(queryPath: readable.path, indexPath: queryIndex.path))
 
+            // The hits keep the database's own format, so the saved file takes its extension.
+            let outPath = out.isEmpty ? nil : SearchOptions.adding(extension: ext, to: out)
+            if let outPath, outPath != out { self.outputPath = outPath }
             let o = MultiSimilarity.Options(queryFile: readable, queryIndex: queryIndex,
                                             database: dataURL, databaseIndex: indexURL, sdf: sdf,
                                             threshold: threshold, maxPerQuery: cap,
-                                            output: out.isEmpty ? nil : URL(fileURLWithPath: out),
+                                            output: outPath.map { URL(fileURLWithPath: $0) },
                                             previewLimit: Self.previewLimit)
             self.status = "Comparing…"
             let stop = RandomSelection.CancelFlag()
@@ -333,8 +350,11 @@ final class SearchViewModel: TaskViewModel {
             guard sdf || ["smi", "ism", "can", "smiles", "txt"].contains(ext) else {
                 throw MultiSimilarity.MultiError.unsupportedDatabase(database.lastPathComponent)
             }
+            // The hits keep the database's own format, so the saved file takes its extension.
+            let outPath = out.isEmpty ? nil : SearchOptions.adding(extension: ext, to: out)
+            if let outPath, outPath != out { self.outputPath = outPath }
             let o = MultiSubstructure.Options(queryFile: queryFile, database: database, sdf: sdf,
-                                              output: out.isEmpty ? nil : URL(fileURLWithPath: out),
+                                              output: outPath.map { URL(fileURLWithPath: $0) },
                                               obabel: obabel, previewLimit: Self.previewLimit)
             self.appendLog("$ searching \(database.lastPathComponent) for the patterns in \(queryFile.lastPathComponent)")
             let stop = RandomSelection.CancelFlag()
@@ -682,6 +702,10 @@ struct SearchView: View {
                 Button("Build index") { model.buildIndexNow() }
                     .disabled(model.options.databasePath.isEmpty || model.options.databaseIsIndex
                               || model.options.kind.isMultiSubstructure || model.isRunning)
+                Button("Use index…") { model.chooseIndex() }
+                    .disabled(model.options.kind.isMultiSubstructure || model.isRunning)
+                    .help("Search an existing fastsearch (.fs) index instead of building one. "
+                          + "The index names the data file it was built from.")
                 Spacer()
             }
             HStack {
@@ -709,9 +733,16 @@ struct SearchView: View {
             }
             HStack {
                 FileField(label: "Save hits to", path: $model.outputPath, save: true)
-                FormatPicker(label: "Format", code: $model.outputFormat, input: false)
-                    .frame(width: 300)
-                    .disabled(model.options.namesOnly)
+                if model.options.kind.isMulti {
+                    // Multi searches copy each hit's own bytes, so the format follows the file.
+                    Text("Saved in the searched file's own format")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(width: 300, alignment: .leading).lineLimit(1).truncationMode(.middle)
+                } else {
+                    FormatPicker(label: "Format", code: $model.outputFormat, input: false)
+                        .frame(width: 300)
+                        .disabled(model.options.namesOnly)
+                }
             }
         }
     }

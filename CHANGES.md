@@ -1,3 +1,13 @@
+# Unreleased
+
+- **Saved hits are named after what is written:** when the output path has no extension, the Search
+  tab adds the one for the format it will write — the chosen output format, `.txt` for names only,
+  or the searched file's own extension for the two multi-structure searches, which copy each hit's
+  record as it stands. The format popup is replaced by a note for those searches, since their hits
+  always keep the searched file's format.
+- **Use index…** in the Search tab chooses an existing fastsearch `.fs` index to search, instead of
+  building one or typing its path.
+
 # Changes in iBabel 6.2 (December 2026)
 
 - **Multi-structure similarity search** (Search ▸ Multi-structure similarity): searches with every

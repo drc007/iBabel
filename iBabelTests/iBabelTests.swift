@@ -244,6 +244,29 @@ final class ConvertIntegrationTests: XCTestCase {
 
 final class SearchTests: XCTestCase {
 
+    func testSavedHitsPathGetsTheFormatsExtension() {
+        // A path with no extension takes the one for what is written.
+        XCTAssertEqual(SearchOptions.adding(extension: "sdf", to: "/d/hits"), "/d/hits.sdf")
+        XCTAssertEqual(SearchOptions.adding(extension: "smi", to: "  /d/hits  "), "/d/hits.smi")
+        XCTAssertEqual(SearchOptions.adding(extension: "sdf", to: "/d/hits."), "/d/hits.sdf")
+        XCTAssertEqual(SearchOptions.adding(extension: "sdf", to: "/my.data/hits"), "/my.data/hits.sdf")
+        // One that already has an extension, and an empty path or extension, are left alone.
+        XCTAssertEqual(SearchOptions.adding(extension: "sdf", to: "/d/hits.smi"), "/d/hits.smi")
+        XCTAssertEqual(SearchOptions.adding(extension: "sdf", to: "/d/hits.v2"), "/d/hits.v2")
+        XCTAssertEqual(SearchOptions.adding(extension: "", to: "/d/hits"), "/d/hits")
+        XCTAssertEqual(SearchOptions.adding(extension: "sdf", to: "   "), "")
+    }
+
+    func testSavedExtensionFollowsTheFormat() {
+        // The chosen output format wins; names only is always text.
+        XCTAssertEqual(SearchOptions.savedExtension(format: "mol2", namesOnly: false, databaseExtension: "sdf"), "mol2")
+        XCTAssertEqual(SearchOptions.savedExtension(format: "mol2", namesOnly: true, databaseExtension: "sdf"), "txt")
+        // Autodetect writes the database's own format; an index writes SMILES.
+        XCTAssertEqual(SearchOptions.savedExtension(format: "", namesOnly: false, databaseExtension: "SDF"), "sdf")
+        XCTAssertEqual(SearchOptions.savedExtension(format: "", namesOnly: false, databaseExtension: "fs"), "smi")
+        XCTAssertEqual(SearchOptions.savedExtension(format: "", namesOnly: false, databaseExtension: ""), "smi")
+    }
+
     func testArguments() throws {
         var o = SearchOptions()
         o.query = "c1ccccc1O"
