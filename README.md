@@ -22,8 +22,8 @@ See the [full guide](https://drc007.github.io/iBabel/), [CHANGES.md](CHANGES.md)
 
 The built app is on the [latest release page](https://github.com/drc007/iBabel/releases/latest),
 under **Assets**, as `iBabel-<version>.zip`. That link always points at the newest release, and
-[this one](https://github.com/drc007/iBabel/releases/latest/download/iBabel-6.2.1.zip) downloads
-6.2.1 directly. Unzip it and move `iBabel.app` to your Applications folder, replacing any older
+[this one](https://github.com/drc007/iBabel/releases/latest/download/iBabel-6.2.2.zip) downloads
+6.2.2 directly. Unzip it and move `iBabel.app` to your Applications folder, replacing any older
 copy. The app is signed and notarised by Apple, so it opens without a Gatekeeper warning.
 
 Releases are not in the file list above — that shows only what is committed to `main`. On the
