@@ -71,6 +71,21 @@ enum MultiSubstructure {
         var writeSeconds = 0.0
         /// How many molecules each description matched.
         var counts: [String: Int] = [:]
+        /// Patterns Open Babel would not read, left out of the search.
+        var rejected: [Pattern] = []
+
+        /// What to tell the user about the patterns that were left out, or nil when none were.
+        /// Worth saying plainly: a rejected pattern simply never matches, which otherwise looks
+        /// like a clean file.
+        var rejectedWarning: String? {
+            guard !rejected.isEmpty else { return nil }
+            let named = rejected.prefix(5).map { $0.description == $0.smarts ? $0.smarts
+                                                 : "\($0.description) (\($0.smarts))" }
+            let more = rejected.count > named.count ? ", and \(rejected.count - named.count) more" : ""
+            return "Open Babel could not read \(rejected.count) "
+                 + "pattern\(rejected.count == 1 ? "" : "s"), left out of the search: "
+                 + named.joined(separator: ", ") + more
+        }
         var previewFile: URL?
     }
 
@@ -95,6 +110,7 @@ enum MultiSubstructure {
 
     enum SubstructureError: LocalizedError {
         case noPatterns(String)
+        case allRejected(String)
         case noRecords(String)
         case noHits
         var errorDescription: String? {
@@ -104,6 +120,8 @@ enum MultiSubstructure {
                      + "pattern and, after a tab or comma, its description. A file whose header "
                      + "names the second column SMARTS is read the other way round, and lines "
                      + "beginning with # are ignored."
+            case .allRejected(let p):
+                return "Open Babel could not read any of the SMARTS patterns in \(p)."
             case .noRecords(let f): return "\(f) holds no records."
             case .noHits: return "No molecule contains any of the patterns."
             }
@@ -206,13 +224,49 @@ enum MultiSubstructure {
         return r.succeeded && !message.contains("smarts") && !message.contains("cannot")
     }
 
+    /// The patterns Open Babel will not read, checked only where a screen it is in fails: one bad
+    /// pattern makes its whole combined screen match nothing, which otherwise looks like a file
+    /// with no hits in it.
+    static func rejectedPatterns(in screens: [Screen], _ patterns: [Pattern], obabel: URL,
+                                 workers: Int) async -> Set<Int> {
+        // Each check starts an obabel, so no more of them run at once than the search itself uses.
+        func failures(_ items: [(Int, String)]) async -> [Int] {
+            var out: [Int] = []
+            var next = 0
+            await withTaskGroup(of: (Int, Bool).self) { group in
+                func add() {
+                    guard next < items.count else { return }
+                    let (i, smarts) = items[next]; next += 1
+                    group.addTask { (i, await isUsable(smarts, obabel: obabel)) }
+                }
+                for _ in 0 ..< max(1, min(workers, items.count)) { add() }
+                while let (i, ok) = await group.next() {
+                    if !ok { out.append(i) }
+                    add()
+                }
+            }
+            return out
+        }
+        // A screen that reads is enough for every pattern in it, so only its parts are checked.
+        let badScreens = await failures(screens.enumerated().map { ($0.offset, $0.element.smarts) })
+        let suspect = badScreens.flatMap { screens[$0].patterns }
+        guard !suspect.isEmpty else { return [] }
+        return Set(await failures(suspect.map { ($0, patterns[$0].smarts) }))
+    }
+
     // MARK: The search
 
     static func run(_ o: Options,
                     isCancelled: @escaping @Sendable () -> Bool = { false },
                     progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Outcome {
         var outcome = Outcome()
-        let patterns = try await patterns(from: o.queryFile, obabel: o.obabel)
+        let read = try await patterns(from: o.queryFile, obabel: o.obabel)
+        // Drop what Open Babel cannot read, so one damaged pattern cannot silently empty the run.
+        let bad = await rejectedPatterns(in: screens(of: Array(read.indices), read, budget: o.budget),
+                                         read, obabel: o.obabel, workers: o.workers)
+        outcome.rejected = bad.sorted().map { read[$0] }
+        let patterns = read.indices.filter { !bad.contains($0) }.map { read[$0] }
+        guard !patterns.isEmpty else { throw SubstructureError.allRejected(o.queryFile.lastPathComponent) }
         outcome.patterns = patterns.count
         let all = screens(of: Array(patterns.indices), patterns, budget: o.budget)
         outcome.screens = all.count

@@ -2087,6 +2087,45 @@ final class MultiSubstructureTests: XCTestCase {
         }
     }
 
+    // MARK: Patterns Open Babel will not read
+
+    /// One damaged pattern used to empty the whole run: its combined screen matched nothing, and
+    /// nothing said why. It is now left out and named, and the rest of the file still searches.
+    func testRejectedPatternIsReportedAndSkipped() async throws {
+        let text = "SMARTS\tDescription\nOO\tperoxide\nC#C|HsExplicit]\ttriple bond\nN=C=N\tcarbodiimide\n"
+        let patterns = try file("bad.txt", text)
+        let database = try file("db.smi", "CCOO peroxide\nN=C=N carbodiimide\nCCO plain\n")
+        let o = options(patterns: patterns, database: database, sdf: false, output: nil)
+        let outcome = try await MultiSubstructure.run(o)
+        XCTAssertEqual(outcome.rejected.map(\.smarts), ["C#C|HsExplicit]"])
+        XCTAssertEqual(outcome.patterns, 2)                    // the two that read
+        XCTAssertEqual(Set(outcome.hits.map(\.title)), ["peroxide", "carbodiimide"])
+        let warning = try XCTUnwrap(outcome.rejectedWarning)
+        XCTAssertTrue(warning.contains("1 pattern"), warning)
+        XCTAssertTrue(warning.contains("triple bond (C#C|HsExplicit])"), warning)
+    }
+
+    /// A file of nothing but unreadable patterns is an error, not an empty result.
+    func testAllPatternsRejectedIsAnError() async throws {
+        let patterns = try file("allbad.txt", "[[[\tone\nC#C|HsExplicit]\ttwo\n")
+        let database = try file("db.smi", "CCOO peroxide\n")
+        do {
+            _ = try await MultiSubstructure.run(options(patterns: patterns, database: database,
+                                                        sdf: false, output: nil))
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("allbad.txt"), error.localizedDescription)
+        }
+    }
+
+    /// Nothing is checked twice when every screen reads, and nothing is reported.
+    func testNothingRejectedWhenEveryPatternReads() async throws {
+        let patterns = try await MultiSubstructure.patterns(from: try file("p.txt", patternText), obabel: obabel)
+        let screens = MultiSubstructure.screens(of: Array(patterns.indices), patterns)
+        let bad = await MultiSubstructure.rejectedPatterns(in: screens, patterns, obabel: obabel, workers: 2)
+        XCTAssertTrue(bad.isEmpty)
+    }
+
     // MARK: The combined screen
 
     func testCombinedSmartsIsTheUnion() async throws {
@@ -2110,22 +2149,35 @@ final class MultiSubstructureTests: XCTestCase {
         XCTAssertFalse(union.isEmpty)
     }
 
-    /// A pattern in two parts can't be combined with the others, so each is searched on its own —
-    /// and that finds the same molecules.
-    func testPatternsThatCannotBeCombined() async throws {
+    /// A pattern in two parts cannot go into a combined screen — and Open Babel's own `-s` will not
+    /// take one either, so it is reported as unreadable rather than searched for and never found.
+    func testPatternInTwoPartsIsReportedNotSearched() async throws {
         XCTAssertNil(MultiSubstructure.combined([MultiSubstructure.Pattern(smarts: "OO.CC", description: "two parts")]))
         let database = try file("db.smi", smilesText)
         let combined = try await MultiSubstructure.run(options(patterns: try file("p.txt", patternText),
                                                                 database: database, sdf: false, output: nil))
         XCTAssertEqual(combined.screens, 1)
+        XCTAssertTrue(combined.rejected.isEmpty)
 
         let separate = try await MultiSubstructure.run(
             options(patterns: try file("p2.txt", patternText + "OO.CC\ttwo parts\n"),
                     database: database, sdf: false, output: nil))
-        XCTAssertEqual(separate.screens, 2, "the two-part pattern needs a screen of its own")
-        XCTAssertEqual(separate.patterns, 5)
+        XCTAssertEqual(separate.rejected.map(\.description), ["two parts"])
+        XCTAssertEqual(separate.patterns, 4, "the four that Open Babel reads")
+        XCTAssertEqual(separate.screens, 1)
         XCTAssertEqual(separate.hits.map(\.title), combined.hits.map(\.title))
         XCTAssertEqual(separate.hits.map(\.descriptions), combined.hits.map(\.descriptions))
+    }
+
+    /// A pattern that starts with a bond still cannot be combined, and still searches on its own.
+    func testPatternStartingWithABondSearchesOnItsOwn() async throws {
+        let database = try file("db.smi", smilesText)
+        let outcome = try await MultiSubstructure.run(
+            options(patterns: try file("p3.txt", patternText + "~[OX2H1]\tloose hydroxyl\n"),
+                    database: database, sdf: false, output: nil))
+        XCTAssertTrue(outcome.rejected.isEmpty, "Open Babel reads a leading ~")
+        XCTAssertEqual(outcome.patterns, 5)
+        XCTAssertEqual(outcome.screens, 2, "it needs a screen of its own")
     }
 
     // MARK: The whole search

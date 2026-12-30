@@ -383,6 +383,7 @@ final class SearchViewModel: TaskViewModel {
                            + (outcome.screens == 1 ? "" : "\(outcome.screens) screens, ")
                            + String(format: "in %.1f s, written in %.1f s",
                                     outcome.searchSeconds, outcome.writeSeconds))
+            if let warning = outcome.rejectedWarning { self.appendLog("Warning: " + warning) }
             if let output = o.output { self.appendLog("Saved \(outcome.written) hits to \(output.path)") }
             self.hits = try await self.substructureRows(outcome)
             self.sortOrder = [KeyPathComparator(\SearchHit.rank)]

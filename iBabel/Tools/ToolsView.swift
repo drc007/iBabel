@@ -568,6 +568,7 @@ final class ToolsViewModel: TaskViewModel {
                            + "× \(outcome.databaseRecords) records: \(outcome.hits.count) matched, "
                            + String(format: "screened in %.1f s, identified in %.1f s, written in %.1f s",
                                     outcome.screenSeconds, outcome.identifySeconds, outcome.writeSeconds))
+            if let warning = outcome.rejectedWarning { self.appendLog("Warning: " + warning) }
             self.appendLog("Saved \(outcome.written) records to \(o.output?.path ?? "")")
             self.textOutput = self.annotationSummary(outcome, options: o)
             self.status = "\(outcome.hits.count.formatted()) of \(outcome.written.formatted()) records matched a filter"
@@ -581,6 +582,7 @@ final class ToolsViewModel: TaskViewModel {
                      "Field:               \(o.field)",
                      String(format: "Searched in:         %.1f s (written in %.1f s)",
                             outcome.searchSeconds, outcome.writeSeconds)]
+        if let warning = outcome.rejectedWarning { lines.append("Warning:             " + warning) }
         let top = outcome.counts.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(15)
         if !top.isEmpty {
             lines.append("")

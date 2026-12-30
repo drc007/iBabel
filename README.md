@@ -61,6 +61,11 @@ column as the SMARTS — as the PAINS list does, which is written `Description<t
 is read that way round. Lines beginning with `#` are comments. Descriptions are what you see in the
 annotation field, so they are worth keeping short and distinct.
 
+A pattern Open Babel cannot read is left out of the search and named in the log and the summary,
+rather than quietly matching nothing — worth watching for when you add a list of your own, since
+one damaged pattern used to leave a whole file looking clean. Patterns in two parts, such as
+`OO.CC`, are reported the same way: Open Babel's own `-s` will not take them.
+
 Two more lists come with the source in `examples/`:
 [`SMARTSfilter.txt`](examples/SMARTSfilter.txt) (1,790 unwanted substructures and reactive groups)
 and [`multiSMARTS.txt`](examples/multiSMARTS.txt) (25 reactive groups, a quicker list to start with).

@@ -3,6 +3,11 @@
 - **Filter files in `Filters/`:** a PAINS list (539 patterns) and the Dundee unwanted-functionality
   list (102 patterns) come with the source, ready for Add filter annotation and Multi-substructure
   search.
+- **A pattern Open Babel cannot read is now named, not silently ignored:** one damaged SMARTS used
+  to make the screen it was combined into match nothing, so a whole filter list could quietly find
+  no hits at all. Unreadable patterns are left out of the search and reported in the log and the
+  summary, and a file in which none of them reads is an error. This also covers patterns in two
+  parts, such as `OO.CC`, which Open Babel's own `-s` will not take.
 - **Filter and pattern files are read as they come:** a file whose header names its second column
   as the SMARTS, the way a PAINS list is written (`Description`, then `SMARTS`), is read that way
   round, and lines beginning with `#` are treated as comments rather than patterns.
