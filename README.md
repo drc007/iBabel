@@ -7,8 +7,12 @@ a molecule viewer and online look-ups (PubChem, CIR, ChEMBL, UniChem, RCSB PDB).
 molecule of an SD, SMILES or CSV file, or every SMARTS pattern of a list, at once, with the matching
 query names and scores, or the matched pattern descriptions, added to the results — and a filter
 annotation tool that marks every record of a file with the filters it contains.
+
+**New in 6.2.1:** a saved hits file is named after the format it is written in, and an existing
+fastsearch index can be chosen to search instead of building one.
+
 See the [full guide](https://drc007.github.io/iBabel/), [CHANGES.md](CHANGES.md) and the
-[PDF manual](docs/iBabel-6.2.pdf). Download the app from the
+[PDF manual](docs/iBabel-6.2.1.pdf). Download the app from the
 [releases page](https://github.com/drc007/iBabel/releases/latest).
 
 ## Requirements

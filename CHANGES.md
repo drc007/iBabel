@@ -1,4 +1,4 @@
-# Unreleased
+# Changes in iBabel 6.2.1 (December 2026)
 
 - **Saved hits are named after what is written:** when the output path has no extension, the Search
   tab adds the one for the format it will write — the chosen output format, `.txt` for names only,

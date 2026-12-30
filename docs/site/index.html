@@ -392,7 +392,12 @@ brew install open-babel</code></pre>
 <!-- ============================================================ -->
 <section id="new">
   <div class="text">
-    <h2><span class="kicker">Version 6.2</span>What’s new</h2>
+    <h2><span class="kicker">Version 6.2.1</span>What’s new</h2>
+    <h3>New in version 6.2.1</h3>
+    <ul class="features">
+      <li><strong>Saved hits are named after what is written:</strong> when the output path has no extension, the Search tab adds the one for the format it will write — the chosen output format, <code>.txt</code> for names only, or the searched file’s own extension for the two multi-structure searches, whose hits always keep that format.</li>
+      <li><strong>Use index…</strong> chooses an existing fastsearch <code>.fs</code> index to search, instead of building one or typing its path.</li>
+    </ul>
     <h3>New in version 6.2</h3>
     <ul class="features">
       <li><strong>Multi-structure similarity search:</strong> search with every molecule of a query file (SD, SMILES or CSV) at once. Each molecule that reaches the Tanimoto threshold is listed and saved once, carrying the name of the query it matched best, that score, how many queries it matched, and the full list of names and scores. 100 queries against 150,000 molecules take about a tenth of a second once the index is built.</li>
