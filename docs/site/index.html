@@ -399,7 +399,7 @@ brew install open-babel</code></pre>
       <li><strong>Multi-substructure search:</strong> search with every pattern of a SMARTS list — or every molecule of a structure file — at once, with the descriptions of the patterns each hit contains added to the results. 25 reactive-group patterns over 149,396 molecules take 26 seconds, against about 11 minutes for 25 separate <code>obabel</code> runs. No index is needed.</li>
       <li><strong>Add filter annotation</strong> (Tools ▸ Utilities) marks every record of a file with the filters it matches, removing nothing. A 1,790-pattern filter list is packed into 43 screens, so the file is parsed 43 times rather than 1,790 times.</li>
       <li><strong>ECFP2 is now the default fingerprint</strong> for similarity searching; substructure searches still start with FP2, and the fingerprint follows the search type until you pick one yourself.</li>
-      <li>An example filter list, <a href="https://github.com/drc007/iBabel/blob/main/examples/SMARTSfilter.txt"><code>examples/SMARTSfilter.txt</code></a> (1,790 unwanted substructures and reactive groups), comes with the source.</li>
+      <li>Two example pattern lists come with the source: <a href="https://github.com/drc007/iBabel/blob/main/examples/SMARTSfilter.txt"><code>examples/SMARTSfilter.txt</code></a> (1,790 unwanted substructures and reactive groups) and <a href="https://github.com/drc007/iBabel/blob/main/examples/multiSMARTS.txt"><code>examples/multiSMARTS.txt</code></a> (25 reactive groups, a quicker list to start with).</li>
     </ul>
     <h3>Fixed in version 6.1.1</h3>
     <ul class="features">

@@ -1,0 +1,26 @@
+SMARTS	Description
+"[Br,Cl,I][CX4;CH,CH2]"	Reactive alkyl halides
+"[S,C](=[O,S])[F,Br,Cl,I]"	Acid halides
+O=CN=[N+]=[N-]	Carbazides
+"COS(=O)O[C,c]"	R4 Sulphate esters
+"COS(=O)(=O)[C,c]"	Sulphonates
+C(=O)OC(=O)	Acid anhydrides
+OO	Peroxides
+C(=O)Oc1c(F)c(F)c(F)c(F)c1(F)	Pentafluorophenyl esters
+C(=O)Oc1ccc(N(=O)~[OX1])cc1	Paranitrophenyl esters
+C(=O)Onnn	esters of HOBT
+"N=C=[S,O]"	Isocyanates & Isothiocyanates
+OS(=O)(=O)C(F)(F)F	Triflates
+P(=S)(S)S	lawesson's reagent and derivatives
+NP(=O)(N)N	phosphoramides
+cN=[N+]=[N-]	Aromatic azides
+"C(=O)C[N+,n+]"	beta carbonyl quaternary Nitrogen
+[N;R0][N;R0]C(=O)	acylhydrazide
+"[C+,Cl+,I+,P+,S+]"	"Quaternary C, Cl, I, P or S"
+C=P	Phosphoranes
+[Cl]C([C&R0])=N	Chloramidines
+[N&D2](=O)	Nitroso
+"[P,S][Cl,Br,F,I]"	P/S Halides
+N=C=N	Carbodiimide
+[N+]#[C-]	Isonitrile
+C(=O)N(C(=O))OC(=O)	Triacyloximes

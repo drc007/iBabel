@@ -33,8 +33,8 @@ See the [full guide](https://drc007.github.io/iBabel/), [CHANGES.md](CHANGES.md)
 ### Multi-substructure
 
 Measured on an M-series Mac (24 cores, 192 GB) with Open Babel 3.2.1, with the 25 reactive-group
-SMARTS of a typical filter list. No index is involved: the database is parsed once, in parallel
-batches, with all the patterns combined into one recursive SMARTS, and only the molecules that pass
+SMARTS of [examples/multiSMARTS.txt](examples/multiSMARTS.txt). No index is involved: the database
+is parsed once, in parallel batches, with all the patterns combined into one recursive SMARTS, and only the molecules that pass
 that screen are tested against each pattern to say which ones they contain.
 
 | Database | Records | Patterns | Hits | Search | Write | Launch → results |
@@ -116,7 +116,9 @@ iBabel/
 iBabelTests/ unit, obabel integration and live web-service tests
 docs/        site/ (web guide and what's new pages), PDF manual, benchmark-counts.md
 examples/    SMARTSfilter.txt, a 1,790-pattern unwanted-substructure list for
-             Add filter annotation and Multi-substructure search
+             Add filter annotation and Multi-substructure search, and
+             multiSMARTS.txt, a 25-pattern reactive-group list (quoted SMARTS
+             and CRLF line ends, both of which are read as they are)
 ```
 
 The storyboard now holds only the menu, the main window and the tab bar; each tab's
