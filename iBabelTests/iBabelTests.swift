@@ -2030,6 +2030,44 @@ final class MultiSubstructureTests: XCTestCase {
                                   MultiSubstructure.Pattern(smarts: "N=C=N", description: "N=C=N")])
     }
 
+    /// A PAINS list is written the other way round, "Description<tab>SMARTS". The header says which
+    /// column holds the patterns, so the file is read as it stands.
+    func testReversedColumnsFollowTheHeader() async throws {
+        let text = "Description\tSMARTS\nene_six_het_A(483)\tOO\nhzone_phenol_A(479)\tN=C=N\n"
+        let patterns = try await MultiSubstructure.patterns(from: try file("pains.txt", text), obabel: obabel)
+        XCTAssertEqual(patterns, [MultiSubstructure.Pattern(smarts: "OO", description: "ene_six_het_A(483)"),
+                                  MultiSubstructure.Pattern(smarts: "N=C=N", description: "hzone_phenol_A(479)")])
+    }
+
+    /// Lines beginning with "#" say where a block of filters came from; no SMARTS starts with one.
+    func testCommentLinesAreSkipped() async throws {
+        let text = """
+        Description\tSMARTS
+        peroxide\tOO
+        # from Brenke et al https://doi.org/10.1177/1087057116639992
+        carbodiimide\tN=C=N
+
+        """
+        let patterns = try await MultiSubstructure.patterns(from: try file("c.txt", text), obabel: obabel)
+        XCTAssertEqual(patterns.map(\.smarts), ["OO", "N=C=N"])
+        XCTAssertEqual(patterns.map(\.description), ["peroxide", "carbodiimide"])
+    }
+
+    /// A comment before the header must not be mistaken for it.
+    func testCommentBeforeHeader() async throws {
+        let text = "# PAINS filters\nDescription\tSMARTS\nperoxide\tOO\n"
+        let patterns = try await MultiSubstructure.patterns(from: try file("c2.txt", text), obabel: obabel)
+        XCTAssertEqual(patterns, [MultiSubstructure.Pattern(smarts: "OO", description: "peroxide")])
+    }
+
+    /// A file with no header is still read with the patterns first, as before.
+    func testNoHeaderKeepsPatternsFirst() async throws {
+        let patterns = try await MultiSubstructure.patterns(
+            from: try file("n.txt", "OO\tperoxide\nN=C=N\tcarbodiimide\n"), obabel: obabel)
+        XCTAssertEqual(patterns.map(\.smarts), ["OO", "N=C=N"])
+        XCTAssertEqual(patterns.map(\.description), ["peroxide", "carbodiimide"])
+    }
+
     /// A structure file can be the query: each molecule's SMILES is the pattern, its name the description.
     func testStructureFileAsQueries() async throws {
         let queries = try file("q.sdf", try await sdf(from: "CCOO peroxide\nCC(=O)Cl acyl-chloride\n"))

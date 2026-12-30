@@ -1,3 +1,12 @@
+# Unreleased
+
+- **Filter files in `Filters/`:** a PAINS list (539 patterns) and the Dundee unwanted-functionality
+  list (102 patterns) come with the source, ready for Add filter annotation and Multi-substructure
+  search.
+- **Filter and pattern files are read as they come:** a file whose header names its second column
+  as the SMARTS, the way a PAINS list is written (`Description`, then `SMARTS`), is read that way
+  round, and lines beginning with `#` are treated as comments rather than patterns.
+
 # Changes in iBabel 6.2.1 (December 2026)
 
 - **Saved hits are named after what is written:** when the output path has no extension, the Search

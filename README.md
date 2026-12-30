@@ -43,6 +43,28 @@ in a narrow window that sidebar moves below the README.
 | **Viewer** | Browse records with a live count (“Showing N of M records”) that updates after filter and remove. 2D/3D display, SMARTS and property filters, SD data fields as movable, sortable columns, export, and editing in Ketcher. |
 | **Seeker** | PubChem, CIR, ChEMBL, UniChem (v1 API) and RCSB PDB (Search API v2 + Data API), with an in-app 3D viewer, plus 2D ligands and binding-site close-ups for PDB entries. |
 
+## Filter files
+
+The `Filters/` directory holds tab-separated SMARTS filter files ready for **Add filter annotation**
+(Tools ▸ Utilities), which writes every record of a file out again with a field naming the filters
+it matches, and for **Multi-substructure search** (Search tab), which keeps only the records that
+match. Point either one at a file from this directory, or at one of your own.
+
+| File | What it holds |
+|---|---|
+| [`Filters/PAINSfilter.txt`](Filters/PAINSfilter.txt) | 539 pan-assay interference patterns: the Baell and Holloway PAINS A, B and C sets, with additions from [Brenke *et al.*](https://doi.org/10.1177/1087057116639992) and [Schorpp *et al.*](https://dx.doi.org/10.1177/1087057113516861) |
+| [`Filters/DundeeFilter.txt`](Filters/DundeeFilter.txt) | 102 unwanted functional groups — reactive, unstable or toxic — from the Dundee list of [Brenk *et al.*](https://doi.org/10.1002/cmdc.200700139) |
+
+A filter file is one pattern per line: a SMARTS and, after a tab (or a comma), its description.
+Fields may be quoted. A header row naming the columns is optional, and when it names the second
+column as the SMARTS — as the PAINS list does, which is written `Description<tab>SMARTS` — the file
+is read that way round. Lines beginning with `#` are comments. Descriptions are what you see in the
+annotation field, so they are worth keeping short and distinct.
+
+Two more lists come with the source in `examples/`:
+[`SMARTSfilter.txt`](examples/SMARTSfilter.txt) (1,790 unwanted substructures and reactive groups)
+and [`multiSMARTS.txt`](examples/multiSMARTS.txt) (25 reactive groups, a quicker list to start with).
+
 ## Multi-structure searches: timings
 
 ### Multi-substructure
@@ -130,6 +152,8 @@ iBabel/
   Debug/     DEBUG-only snapshot hook (IBABEL_SNAPSHOT_DIR) used for layout checks
 iBabelTests/ unit, obabel integration and live web-service tests
 docs/        site/ (web guide and what's new pages), PDF manual, benchmark-counts.md
+Filters/     SMARTS filter files for Add filter annotation and Multi-substructure
+             search: PAINSfilter.txt, DundeeFilter.txt, and any others you add
 examples/    SMARTSfilter.txt, a 1,790-pattern unwanted-substructure list for
              Add filter annotation and Multi-substructure search, and
              multiSMARTS.txt, a 25-pattern reactive-group list (quoted SMARTS

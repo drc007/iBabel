@@ -101,7 +101,9 @@ enum MultiSubstructure {
             switch self {
             case .noPatterns(let p):
                 return "No SMARTS patterns could be read from \(p). Each line should hold a SMARTS "
-                     + "pattern and, after a tab or comma, its description."
+                     + "pattern and, after a tab or comma, its description. A file whose header "
+                     + "names the second column SMARTS is read the other way round, and lines "
+                     + "beginning with # are ignored."
             case .noRecords(let f): return "\(f) holds no records."
             case .noHits: return "No molecule contains any of the patterns."
             }
@@ -112,6 +114,10 @@ enum MultiSubstructure {
 
     /// The patterns of a query file: a line each of "SMARTS<tab>description" (commas are allowed
     /// instead of tabs, and fields may be quoted), or every molecule of an SD file.
+    ///
+    /// A file whose header names the second column as the patterns, such as PAINS lists written as
+    /// "Description<tab>SMARTS", is read the other way round. Lines beginning with `#` are comments:
+    /// no SMARTS can start with one.
     static func patterns(from url: URL, obabel: URL) async throws -> [Pattern] {
         let ext = url.pathExtension.lowercased()
         var lines: [String]
@@ -126,16 +132,29 @@ enum MultiSubstructure {
                 .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
         }
         var out: [Pattern] = []
-        for (i, raw) in lines.enumerated() {
+        var first = true
+        var reversed = false      // the file holds "description<tab>SMARTS"
+        for raw in lines {
             let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
-            guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            // Blank lines and comments carry no pattern. A SMARTS never starts with "#".
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { continue }
             let fields = (line.contains("\t") ? line.split(separator: "\t", omittingEmptySubsequences: false)
                                               : line.split(separator: ",", omittingEmptySubsequences: false))
                 .map { $0.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
-            guard let smarts = fields.first, !smarts.isEmpty else { continue }
-            if i == 0 && headerWords.contains(smarts.lowercased()) { continue }
-            let description = fields.count > 1 && !fields[1].isEmpty ? fields[1] : smarts
-            out.append(Pattern(smarts: smarts, description: description))
+            guard let firstField = fields.first, !firstField.isEmpty else { continue }
+            if first {
+                first = false
+                let heads = fields.map { headerWords.contains($0.lowercased()) }
+                // A header line names its columns; which one holds the patterns says how to read
+                // the rest of the file.
+                if heads.first == true { continue }
+                if fields.count > 1 && heads[1] { reversed = true; continue }
+            }
+            let smarts = reversed ? (fields.count > 1 ? fields[1] : "") : firstField
+            guard !smarts.isEmpty else { continue }
+            let other = reversed ? firstField : (fields.count > 1 ? fields[1] : "")
+            out.append(Pattern(smarts: smarts, description: other.isEmpty ? smarts : other))
         }
         guard !out.isEmpty else { throw SubstructureError.noPatterns(url.lastPathComponent) }
         return out
