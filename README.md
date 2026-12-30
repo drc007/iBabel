@@ -12,8 +12,19 @@ annotation tool that marks every record of a file with the filters it contains.
 fastsearch index can be chosen to search instead of building one.
 
 See the [full guide](https://drc007.github.io/iBabel/), [CHANGES.md](CHANGES.md) and the
-[PDF manual](docs/iBabel-6.2.1.pdf). Download the app from the
-[releases page](https://github.com/drc007/iBabel/releases/latest).
+[PDF manual](docs/iBabel-6.2.1.pdf).
+
+## Download
+
+The built app is on the [latest release page](https://github.com/drc007/iBabel/releases/latest),
+under **Assets**, as `iBabel-<version>.zip`. That link always points at the newest release, and
+[this one](https://github.com/drc007/iBabel/releases/latest/download/iBabel-6.2.1.zip) downloads
+6.2.1 directly. Unzip it and move `iBabel.app` to your Applications folder, replacing any older
+copy. The app is signed and notarised by Apple, so it opens without a Gatekeeper warning.
+
+Releases are not in the file list above — that shows only what is committed to `main`. On the
+repository's front page they are in the **Releases** panel of the right-hand sidebar, below About;
+in a narrow window that sidebar moves below the README.
 
 ## Requirements
 
